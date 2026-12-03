@@ -7,7 +7,7 @@ on:
 
 jobs:
   build-macos:
-    runs-on: macos-15
+    runs-on: macos-14
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -15,19 +15,29 @@ jobs:
           submodules: recursive
 
       - name: Install wxWidgets 3.2
-        run: brew install wxwidgets
+        run: brew install wxwidgets@3.2
 
       - name: Configure & Build
         run: |
-          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          WX_CFG=$(find /opt/homebrew/opt/wxwidgets@3.2/bin -name "wx-config*" | head -n 1)
+          cmake -B build \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_PREFIX_PATH=/opt/homebrew/opt/wxwidgets@3.2 \
+            -DwxWidgets_CONFIG_EXECUTABLE="$WX_CFG"
           cmake --build build --parallel
 
       - name: Package OpenCPN Tarball
         run: |
           VER="0.1.0"
+          DYLIB="build/libpassage_planner_pi.dylib"
+          for lib in $(otool -L "$DYLIB" | awk '/homebrew.*libwx_/ {print $1}'); do
+            base=$(basename "$lib" | sed -E 's/3\.2\.[0-9.]+/3.2/')
+            install_name_tool -change "$lib" "@executable_path/../Frameworks/$base" "$DYLIB"
+          done
+
           PKG_DIR="pkg/passage_planner_pi-${VER}"
           mkdir -p "${PKG_DIR}/Contents/PlugIns"
-          cp build/libpassage_planner_pi.dylib "${PKG_DIR}/Contents/PlugIns/"
+          cp "$DYLIB" "${PKG_DIR}/Contents/PlugIns/"
           cat << EOF > "${PKG_DIR}/metadata.xml"
           <?xml version="1.0" encoding="UTF-8"?>
           <plugin version="1">
