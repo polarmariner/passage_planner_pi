@@ -4,16 +4,7 @@ project(passage_planner_pi VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-set(PLUGIN_SOURCES
-    src/plugin_core/PassagePlannerPlugin.cpp
-    src/plugin_core/PassagePlannerPlugin.h
-    src/ice_charts/IceTypes.h
-    src/ice_charts/IceProviderRegistry.h
-    src/ice_charts/IceProviderRegistry.cpp
-    src/weather_client/WeatherTypes.h
-    src/weather_client/OpenMeteoClient.h
-    src/weather_client/OpenMeteoClient.cpp
-)
+
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 endif()
@@ -28,6 +19,14 @@ add_subdirectory("${CMAKE_SOURCE_DIR}/libs/opencpn-libs/api-18")
 set(PLUGIN_SOURCES
     src/plugin_core/PassagePlannerPlugin.cpp
     src/plugin_core/PassagePlannerPlugin.h
+    src/ice_charts/IceTypes.h
+    src/ice_charts/IceProviderRegistry.h
+    src/ice_charts/IceProviderRegistry.cpp
+    src/weather_client/WeatherTypes.h
+    src/weather_client/OpenMeteoClient.h
+    src/weather_client/OpenMeteoClient.cpp
+    src/ui/ViewerDialog.h
+    src/ui/ViewerDialog.cpp
 )
 
 add_library(${PROJECT_NAME} SHARED ${PLUGIN_SOURCES})

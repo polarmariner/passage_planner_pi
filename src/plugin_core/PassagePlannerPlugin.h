@@ -2,6 +2,9 @@
 
 #include <wx/wx.h>
 #include "ocpn_plugin.h"
+#include "ice_charts/IceProviderRegistry.h"
+
+class ViewerDialog;
 
 class PassagePlannerPlugin : public opencpn_plugin_118 {
 public:
@@ -26,4 +29,6 @@ public:
 private:
     int m_toolId = -1;
     wxBitmap m_panelIcon;
+    IceProviderRegistry m_iceRegistry;
+    ViewerDialog* m_viewerDialog = nullptr;
 };

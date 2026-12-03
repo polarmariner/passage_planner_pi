@@ -1,4 +1,5 @@
 #include "PassagePlannerPlugin.h"
+#include "ui/ViewerDialog.h"
 #include <wx/dcmemory.h>
 
 static wxBitmap MakeSimpleIcon(int size) {
@@ -38,6 +39,10 @@ int PassagePlannerPlugin::Init() {
 }
 
 bool PassagePlannerPlugin::DeInit() {
+    if (m_viewerDialog) {
+        m_viewerDialog->Destroy();
+        m_viewerDialog = nullptr;
+    }
     if (m_toolId != -1) {
         RemovePlugInTool(m_toolId);
         m_toolId = -1;
@@ -62,8 +67,12 @@ wxString PassagePlannerPlugin::GetLongDescription() {
 int PassagePlannerPlugin::GetToolbarToolCount() { return 1; }
 
 void PassagePlannerPlugin::OnToolbarToolCallback(int id) {
-    wxMessageBox("Passage Planner v0.1.0 loaded cleanly on OpenCPN 5.10.2 (API 118).",
-                 "Passage Planner", wxOK | wxICON_INFORMATION);
+    if (!m_viewerDialog) {
+        m_viewerDialog = new ViewerDialog(GetOCPNCanvasWindow(), m_iceRegistry);
+    }
+    bool show = !m_viewerDialog->IsShown();
+    m_viewerDialog->Show(show);
+    if (show) m_viewerDialog->Raise();
 }
 
 extern "C" DECL_EXP opencpn_plugin* create_pi(void* ppimgr) {
