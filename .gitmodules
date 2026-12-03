@@ -1,0 +1,3 @@
+[submodule "libs/opencpn-libs"]
+	path = libs/opencpn-libs
+	url = https://github.com/OpenCPN/opencpn-libs.git

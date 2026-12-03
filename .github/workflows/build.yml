@@ -1,0 +1,117 @@
+name: Build Passage Planner Plugin
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build-macos:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Install wxWidgets 3.2
+        run: brew install wxwidgets
+
+      - name: Configure & Build
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Release
+          cmake --build build --parallel
+
+      - name: Package OpenCPN Tarball
+        run: |
+          VER="0.1.0"
+          PKG_DIR="pkg/passage_planner_pi-${VER}"
+          mkdir -p "${PKG_DIR}/Contents/PlugIns"
+          cp build/libpassage_planner_pi.dylib "${PKG_DIR}/Contents/PlugIns/"
+          cat << EOF > "${PKG_DIR}/metadata.xml"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plugin version="1">
+            <name>PassagePlanner</name>
+            <version>${VER}</version>
+            <release>1</release>
+            <summary>ECMWF passage weather, ship-vector compass, and polar ice charts</summary>
+            <api-version>1.18</api-version>
+            <open-source>yes</open-source>
+            <author>Julian McGale</author>
+            <source>https://github.com/polarmariner/passage_planner_pi</source>
+            <info-url>https://www.julianmcgale.com</info-url>
+            <description>Modular passage planning plugin for OpenCPN using Open-Meteo ECMWF/Marine data and selectable polar ice chart providers (USNIC, MET Norway, DMI).</description>
+            <target>darwin-wx32</target>
+            <target-version>14.1</target-version>
+            <target-arch>arm64</target-arch>
+            <tarball-url>local</tarball-url>
+          </plugin>
+          EOF
+          tar -czf "build/passage_planner_pi-${VER}-darwin-wx32-arm64.tar.gz" -C pkg "passage_planner_pi-${VER}"
+
+      - name: Upload macOS Tarball
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/passage_planner_pi-0.1.0-darwin-wx32-arm64.tar.gz
+          archive: false
+
+  build-windows:
+    runs-on: windows-2022
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Download Prebuilt wxWidgets 3.2.6 (MSVC x64)
+        shell: pwsh
+        run: |
+          $wxDir = "C:\wxWidgets"
+          New-Item -ItemType Directory -Force -Path $wxDir | Out-Null
+          $base = "https://github.com/wxWidgets/wxWidgets/releases/download/v3.2.6"
+          Invoke-WebRequest "$base/wxWidgets-3.2.6-headers.7z" -OutFile "$wxDir\headers.7z"
+          Invoke-WebRequest "$base/wxMSW-3.2.6_vc14x_x64_Dev.7z" -OutFile "$wxDir\dev.7z"
+          7z x "$wxDir\headers.7z" -o"$wxDir" -y | Out-Null
+          7z x "$wxDir\dev.7z" -o"$wxDir" -y | Out-Null
+
+      - name: Configure & Build
+        shell: pwsh
+        run: |
+          cmake -B build -G "Visual Studio 17 2022" -A x64 `
+            -DwxWidgets_ROOT_DIR="C:/wxWidgets" `
+            -DwxWidgets_LIB_DIR="C:/wxWidgets/lib/vc14x_x64_dll"
+          cmake --build build --config Release --parallel
+
+      - name: Package OpenCPN Tarball
+        shell: bash
+        run: |
+          VER="0.1.0"
+          PKG_DIR="pkg/passage_planner_pi-${VER}"
+          mkdir -p "${PKG_DIR}/plugins"
+          cp build/Release/passage_planner_pi.dll "${PKG_DIR}/plugins/"
+          cat << EOF > "${PKG_DIR}/metadata.xml"
+          <?xml version="1.0" encoding="UTF-8"?>
+          <plugin version="1">
+            <name>PassagePlanner</name>
+            <version>${VER}</version>
+            <release>1</release>
+            <summary>ECMWF passage weather, ship-vector compass, and polar ice charts</summary>
+            <api-version>1.18</api-version>
+            <open-source>yes</open-source>
+            <author>Julian McGale</author>
+            <source>https://github.com/polarmariner/passage_planner_pi</source>
+            <info-url>https://www.julianmcgale.com</info-url>
+            <description>Modular passage planning plugin for OpenCPN using Open-Meteo ECMWF/Marine data and selectable polar ice chart providers (USNIC, MET Norway, DMI).</description>
+            <target>msvc-wx32</target>
+            <target-version>10.0.22621</target-version>
+            <target-arch>x86_64</target-arch>
+            <tarball-url>local</tarball-url>
+          </plugin>
+          EOF
+          tar -czf "build/passage_planner_pi-${VER}-msvc-wx32-x86_64.tar.gz" -C pkg "passage_planner_pi-${VER}"
+
+      - name: Upload Windows Tarball
+        uses: actions/upload-artifact@v7
+        with:
+          path: build/passage_planner_pi-0.1.0-msvc-wx32-x86_64.tar.gz
+          archive: false
