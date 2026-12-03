@@ -26,8 +26,16 @@ public:
     int GetToolbarToolCount() override;
     void OnToolbarToolCallback(int id) override;
 
+    void SetCursorLatLon(double lat, double lon) override;
+    void SetPositionFixEx(PlugIn_Position_Fix_Ex& pfix) override;
+    void OnContextMenuItemCallback(int id) override;
+
 private:
     int m_toolId = -1;
+    int m_contextMenuId = -1;
+    double m_cursorLat = 0.0;
+    double m_cursorLon = 0.0;
+
     wxBitmap m_panelIcon;
     IceProviderRegistry m_iceRegistry;
     ViewerDialog* m_viewerDialog = nullptr;
