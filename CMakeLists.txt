@@ -10,8 +10,10 @@ set(PLUGIN_SOURCES
     src/ice_charts/IceTypes.h
     src/ice_charts/IceProviderRegistry.h
     src/ice_charts/IceProviderRegistry.cpp
+    src/weather_client/WeatherTypes.h
+    src/weather_client/OpenMeteoClient.h
+    src/weather_client/OpenMeteoClient.cpp
 )
-
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 endif()
