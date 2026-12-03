@@ -3,6 +3,7 @@
 #include <wx/wx.h>
 #include <vector>
 #include "ice_charts/IceProviderRegistry.h"
+#include "weather_client/WeatherTypes.h"
 
 class ViewerDialog : public wxDialog {
 public:
@@ -13,10 +14,15 @@ private:
     void OnIceToggle(wxCommandEvent& event);
     void OnFetchWeather(wxCommandEvent& event);
     void OnDownloadIce(wxCommandEvent& event);
+    void UpdateWeatherDisplay(int index);
 
     IceProviderRegistry& m_iceRegistry;
+    PointForecast m_forecast;
 
+    wxTextCtrl* m_latInput = nullptr;
+    wxTextCtrl* m_lonInput = nullptr;
     wxChoice* m_modelChoice = nullptr;
+    wxButton* m_fetchBtn = nullptr;
     wxSlider* m_timeScrubber = nullptr;
     wxStaticText* m_timeLabel = nullptr;
 

@@ -5,9 +5,12 @@
 
 class OpenMeteoClient {
 public:
-    // Builds the Open-Meteo ECMWF IFS atmospheric forecast URL (knots, UTC, sea cell preference)
     static std::string BuildEcmwfUrl(double lat, double lon, int forecastDays = 7);
-
-    // Builds the Open-Meteo Marine forecast URL (wind waves, swell, currents, sea cell preference)
+    static std::string BuildBestMatchUrl(double lat, double lon, int forecastDays = 7);
     static std::string BuildMarineUrl(double lat, double lon, int forecastDays = 7);
+
+    // Fetches atmospheric + marine forecasts and merges them into outForecast.
+    // Safe to call from a background thread.
+    static bool FetchPointForecast(double lat, double lon, bool useBestMatch,
+                                   PointForecast& outForecast, std::string& outError);
 };
