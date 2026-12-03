@@ -4,6 +4,13 @@ project(passage_planner_pi VERSION 0.1.0 LANGUAGES CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(PLUGIN_SOURCES
+    src/plugin_core/PassagePlannerPlugin.cpp
+    src/plugin_core/PassagePlannerPlugin.h
+    src/ice_charts/IceTypes.h
+    src/ice_charts/IceProviderRegistry.h
+    src/ice_charts/IceProviderRegistry.cpp
+)
 
 if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
