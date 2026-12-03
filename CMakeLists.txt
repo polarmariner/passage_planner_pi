@@ -25,6 +25,8 @@ set(PLUGIN_SOURCES
     src/weather_client/WeatherTypes.h
     src/weather_client/OpenMeteoClient.h
     src/weather_client/OpenMeteoClient.cpp
+    src/ui/CompassPanel.h
+    src/ui/CompassPanel.cpp
     src/ui/ViewerDialog.h
     src/ui/ViewerDialog.cpp
 )
