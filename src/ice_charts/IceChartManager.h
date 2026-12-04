@@ -15,6 +15,9 @@ public:
     // Loads a local .kmz, .kml, .zip, or .shp file as its own layer.
     bool LoadLocalFile(const std::string& filePath, std::string& outStatus);
 
+    // Reloads previously saved ice layers from local cache on startup
+    void LoadCachedLayers();
+
     // Layer management
     std::vector<IceLayerSummary> GetLayerSummaries() const;
     void SetLayerVisible(const std::string& id, bool visible);
@@ -36,6 +39,7 @@ private:
                                 std::vector<IceFeature>& outFeatures, std::string& outDate,
                                 std::string& outError) const;
     void UpsertLayer(IceChartLayer&& layer);
+    void SaveLayerManifestLocked() const;
 
     mutable std::mutex m_mutex;
     std::vector<IceChartLayer> m_layers;

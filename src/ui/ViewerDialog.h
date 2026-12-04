@@ -16,13 +16,22 @@ struct RouteWaypoint {
     double lon = 0.0;
 };
 
-class ViewerDialog : public wxDialog {
+struct RouteForecastSample {
+    double distNm = 0.0;
+    double lat = 0.0;
+    double lon = 0.0;
+    PointForecast forecast;
+};
+
+class ViewerDialog : public wxFrame {
 public:
     ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, IceChartManager& iceManager);
 
     void SetTargetPosition(double lat, double lon, bool autoFetch = false);
     void UpdateOwnShip(double lat, double lon, double headingDeg);
     void HandleDroppedFile(const wxString& path);
+
+    bool GetScrubMarker(double& outLat, double& outLon, double& outCourseDeg, int& outHour) const;
 
 private:
     void RefreshRouteList();
@@ -31,6 +40,8 @@ private:
     bool InterpolateRouteAtHour(int hourIndex, double& outLat, double& outLon,
                                 double& outCourseDeg, double& outDistNm, double& outTotalNm) const;
 
+    void OnClose(wxCloseEvent& event);
+    void OnCompactToggle(wxCommandEvent& event);
     void OnRouteSelected(wxCommandEvent& event);
     void OnRefreshRoutes(wxCommandEvent& event);
     void OnSpeedChanged(wxSpinEvent& event);
@@ -48,10 +59,23 @@ private:
     IceProviderRegistry& m_iceRegistry;
     IceChartManager& m_iceManager;
     PointForecast m_forecast;
+    std::vector<RouteForecastSample> m_routeSamples;
 
     std::vector<wxString> m_routeGuids;
     std::vector<RouteWaypoint> m_activeRouteWpts;
     std::vector<std::string> m_layerIds;
+
+    // Scrubbing marker state for OpenCPN chart overlay
+    bool m_hasScrubMarker = false;
+    double m_markerLat = 0.0;
+    double m_markerLon = 0.0;
+    double m_markerCourse = 0.0;
+    int m_markerHour = 0;
+
+    wxPanel* m_rootPanel = nullptr;
+    wxPanel* m_topControlsPanel = nullptr;
+    wxPanel* m_iceControlsPanel = nullptr;
+    wxToggleButton* m_compactBtn = nullptr;
 
     wxTextCtrl* m_latInput = nullptr;
     wxTextCtrl* m_lonInput = nullptr;

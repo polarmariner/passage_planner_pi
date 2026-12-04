@@ -3,6 +3,7 @@
 #include "weather_client/OpenMeteoClient.h"
 #include <wx/dnd.h>
 #include <wx/utils.h>
+#include <algorithm>
 #include <cmath>
 #include <thread>
 
@@ -43,6 +44,51 @@ double BearingDeg(double lat1, double lon1, double lat2, double lon2) {
     return std::fmod(brg + 360.0, 360.0);
 }
 
+bool InterpolateWaypointsAtDistance(const std::vector<RouteWaypoint>& wpts, double targetNm,
+                                    double& outLat, double& outLon, double& outCourseDeg,
+                                    double& outClampedDistNm, double& outTotalNm) {
+    if (wpts.size() < 2) return false;
+
+    double totalNm = 0.0;
+    for (size_t i = 0; i + 1 < wpts.size(); ++i) {
+        totalNm += DistanceNm(wpts[i].lat, wpts[i].lon, wpts[i + 1].lat, wpts[i + 1].lon);
+    }
+    outTotalNm = totalNm;
+
+    if (targetNm <= 0.0) {
+        outClampedDistNm = 0.0;
+        outLat = wpts[0].lat;
+        outLon = wpts[0].lon;
+        outCourseDeg = BearingDeg(wpts[0].lat, wpts[0].lon, wpts[1].lat, wpts[1].lon);
+        return true;
+    }
+
+    if (targetNm >= totalNm) {
+        outClampedDistNm = totalNm;
+        size_t last = wpts.size() - 1;
+        outLat = wpts[last].lat;
+        outLon = wpts[last].lon;
+        outCourseDeg = BearingDeg(wpts[last - 1].lat, wpts[last - 1].lon,
+                                  wpts[last].lat, wpts[last].lon);
+        return true;
+    }
+
+    outClampedDistNm = targetNm;
+    double accum = 0.0;
+    for (size_t i = 0; i + 1 < wpts.size(); ++i) {
+        double legNm = DistanceNm(wpts[i].lat, wpts[i].lon, wpts[i + 1].lat, wpts[i + 1].lon);
+        if (accum + legNm >= targetNm && legNm > 1e-6) {
+            double frac = (targetNm - accum) / legNm;
+            outLat = wpts[i].lat + frac * (wpts[i + 1].lat - wpts[i].lat);
+            outLon = wpts[i].lon + frac * (wpts[i + 1].lon - wpts[i].lon);
+            outCourseDeg = BearingDeg(wpts[i].lat, wpts[i].lon, wpts[i + 1].lat, wpts[i + 1].lon);
+            return true;
+        }
+        accum += legNm;
+    }
+    return false;
+}
+
 class IceDropTarget : public wxFileDropTarget {
 public:
     explicit IceDropTarget(ViewerDialog* owner) : m_owner(owner) {}
@@ -57,140 +103,199 @@ private:
 } // namespace
 
 ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, IceChartManager& iceManager)
-    : wxDialog(parent, wxID_ANY, "Passage Planner", wxDefaultPosition, wxSize(410, 520),
-               wxDEFAULT_DIALOG_STYLE | wxRESIZE_BORDER | wxSTAY_ON_TOP),
+    : wxFrame(parent, wxID_ANY, "Passage Planner", wxDefaultPosition, wxSize(400, 520),
+              wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT),
       m_iceRegistry(iceRegistry),
       m_iceManager(iceManager) {
 
-    SetBackgroundColour(kBgDark);
-    SetForegroundColour(kFgLight);
-    SetDropTarget(new IceDropTarget(this));
+    Bind(wxEVT_CLOSE_WINDOW, &ViewerDialog::OnClose, this);
+
+    m_rootPanel = new wxPanel(this);
+    m_rootPanel->SetBackgroundColour(kBgDark);
+    m_rootPanel->SetForegroundColour(kFgLight);
+    m_rootPanel->SetDropTarget(new IceDropTarget(this));
 
     auto* mainSizer = new wxBoxSizer(wxVERTICAL);
 
-    // --- 1. Compact Position, Heading & GPS Lock ---
+    // --- Collapsible Top Controls (Position, Route, Model) ---
+    m_topControlsPanel = new wxPanel(m_rootPanel);
+    m_topControlsPanel->SetBackgroundColour(kBgDark);
+    auto* topCtrlSizer = new wxBoxSizer(wxVERTICAL);
+
     auto* posRow = new wxBoxSizer(wxHORIZONTAL);
-    posRow->Add(MakeLabel(this, "Lat:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-    m_latInput = new wxTextCtrl(this, wxID_ANY, "-58.0000", wxDefaultPosition, wxSize(72, -1));
+    posRow->Add(MakeLabel(m_topControlsPanel, "Lat:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+    m_latInput = new wxTextCtrl(m_topControlsPanel, wxID_ANY, "-58.0000", wxDefaultPosition, wxSize(72, -1));
     posRow->Add(m_latInput, 1, wxRIGHT, 6);
 
-    posRow->Add(MakeLabel(this, "Lon:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-    m_lonInput = new wxTextCtrl(this, wxID_ANY, "-65.0000", wxDefaultPosition, wxSize(72, -1));
+    posRow->Add(MakeLabel(m_topControlsPanel, "Lon:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+    m_lonInput = new wxTextCtrl(m_topControlsPanel, wxID_ANY, "-65.0000", wxDefaultPosition, wxSize(72, -1));
     posRow->Add(m_lonInput, 1, wxRIGHT, 6);
 
-    posRow->Add(MakeLabel(this, "HDG:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-    m_hdgSpin = new wxSpinCtrl(this, wxID_ANY, "180", wxDefaultPosition, wxSize(56, -1),
+    posRow->Add(MakeLabel(m_topControlsPanel, "HDG:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+    m_hdgSpin = new wxSpinCtrl(m_topControlsPanel, wxID_ANY, "180", wxDefaultPosition, wxSize(56, -1),
                                wxSP_ARROW_KEYS | wxSP_WRAP, 0, 359, 180);
     m_hdgSpin->Bind(wxEVT_SPINCTRL, &ViewerDialog::OnHeadingChanged, this);
     posRow->Add(m_hdgSpin, 0, wxRIGHT, 6);
 
-    m_gpsCheck = new wxCheckBox(this, wxID_ANY, "GPS");
+    m_gpsCheck = new wxCheckBox(m_topControlsPanel, wxID_ANY, "GPS");
     m_gpsCheck->SetForegroundColour(kFgLight);
     m_gpsCheck->SetValue(true);
     m_gpsCheck->SetToolTip("Sync heading and position from OpenCPN GPS");
     posRow->Add(m_gpsCheck, 0, wxALIGN_CENTER_VERTICAL);
 
-    mainSizer->Add(posRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+    topCtrlSizer->Add(posRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
 
-    // --- 2. OpenCPN Route Selector & Transit Speed ---
     auto* routeRow = new wxBoxSizer(wxHORIZONTAL);
-    routeRow->Add(MakeLabel(this, "Route:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    routeRow->Add(MakeLabel(m_topControlsPanel, "Route:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
 
-    m_routeChoice = new wxChoice(this, wxID_ANY);
+    m_routeChoice = new wxChoice(m_topControlsPanel, wxID_ANY);
     m_routeChoice->Bind(wxEVT_CHOICE, &ViewerDialog::OnRouteSelected, this);
     routeRow->Add(m_routeChoice, 1, wxEXPAND | wxRIGHT, 4);
 
-    auto* refreshBtn = new wxButton(this, wxID_ANY, "↻", wxDefaultPosition, wxSize(28, -1));
+    auto* refreshBtn = new wxButton(m_topControlsPanel, wxID_ANY, "↻", wxDefaultPosition, wxSize(28, -1));
     refreshBtn->SetToolTip("Reload routes from OpenCPN");
     refreshBtn->Bind(wxEVT_BUTTON, &ViewerDialog::OnRefreshRoutes, this);
     routeRow->Add(refreshBtn, 0, wxRIGHT, 6);
 
-    routeRow->Add(MakeLabel(this, "SOG:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
-    m_speedSpin = new wxSpinCtrl(this, wxID_ANY, "10", wxDefaultPosition, wxSize(52, -1),
+    routeRow->Add(MakeLabel(m_topControlsPanel, "SOG:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 3);
+    m_speedSpin = new wxSpinCtrl(m_topControlsPanel, wxID_ANY, "10", wxDefaultPosition, wxSize(52, -1),
                                  wxSP_ARROW_KEYS, 1, 30, 10);
     m_speedSpin->Bind(wxEVT_SPINCTRL, &ViewerDialog::OnSpeedChanged, this);
     routeRow->Add(m_speedSpin, 0);
 
-    mainSizer->Add(routeRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+    topCtrlSizer->Add(routeRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
 
-    // --- 3. Model & Fetch ---
-    auto* topRow = new wxBoxSizer(wxHORIZONTAL);
+    auto* modelRow = new wxBoxSizer(wxHORIZONTAL);
     wxArrayString models;
-    models.Add("ECMWF IFS (9 km)");
-    models.Add("Best Match Coastal");
-    m_modelChoice = new wxChoice(this, wxID_ANY, wxDefaultPosition, wxDefaultSize, models);
+    models.Add("ECMWF IFS 9km (15-Day)");
+    models.Add("Best Match Coastal (15-Day)");
+    m_modelChoice = new wxChoice(m_topControlsPanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, models);
     m_modelChoice->SetSelection(0);
-    topRow->Add(m_modelChoice, 1, wxEXPAND | wxRIGHT, 6);
+    modelRow->Add(m_modelChoice, 1, wxEXPAND | wxRIGHT, 6);
 
-    m_fetchBtn = new wxButton(this, wxID_ANY, "Fetch Weather");
+    m_fetchBtn = new wxButton(m_topControlsPanel, wxID_ANY, "Fetch Weather");
     m_fetchBtn->Bind(wxEVT_BUTTON, &ViewerDialog::OnFetchWeather, this);
-    topRow->Add(m_fetchBtn, 0);
-    mainSizer->Add(topRow, 0, wxEXPAND | wxALL, 6);
+    modelRow->Add(m_fetchBtn, 0);
+    topCtrlSizer->Add(modelRow, 0, wxEXPAND | wxALL, 6);
 
-    // --- 4. Time Scrubber ---
-    m_timeLabel = MakeLabel(this, "Forecast: --  (Right-click chart or select a route)");
-    mainSizer->Add(m_timeLabel, 0, wxLEFT | wxRIGHT, 6);
+    m_topControlsPanel->SetSizer(topCtrlSizer);
+    mainSizer->Add(m_topControlsPanel, 0, wxEXPAND);
 
-    m_timeScrubber = new wxSlider(this, wxID_ANY, 0, 0, 144, wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
+    // --- Always-Visible Time Scrubber + Compact Toggle ---
+    auto* timeHeaderRow = new wxBoxSizer(wxHORIZONTAL);
+    m_timeLabel = MakeLabel(m_rootPanel, "Forecast: --  (Right-click chart or select a route)");
+    timeHeaderRow->Add(m_timeLabel, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+
+    m_compactBtn = new wxToggleButton(m_rootPanel, wxID_ANY, "Compact", wxDefaultPosition, wxSize(68, 22));
+    m_compactBtn->SetToolTip("Collapse controls to just the compass and time scrubber");
+    m_compactBtn->Bind(wxEVT_TOGGLEBUTTON, &ViewerDialog::OnCompactToggle, this);
+    timeHeaderRow->Add(m_compactBtn, 0, wxALIGN_CENTER_VERTICAL);
+
+    mainSizer->Add(timeHeaderRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+
+    m_timeScrubber = new wxSlider(m_rootPanel, wxID_ANY, 0, 0, 359, wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
     m_timeScrubber->Bind(wxEVT_SLIDER, &ViewerDialog::OnScrubberChanged, this);
     mainSizer->Add(m_timeScrubber, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
 
-    // --- 5. Ship-Vector Compass Panel ---
-    m_compass = new CompassPanel(this);
+    // --- Always-Visible Ship-Vector Compass Panel ---
+    m_compass = new CompassPanel(m_rootPanel);
     m_compass->SetShipHeading(m_hdgSpin->GetValue());
     mainSizer->Add(m_compass, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
-    // --- 6. Ice Chart Source Bar + Master ON/OFF Toggle ---
-    auto* iceRow = new wxBoxSizer(wxHORIZONTAL);
-    iceRow->Add(MakeLabel(this, "Ice:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+    // --- Collapsible Ice Controls + Status ---
+    m_iceControlsPanel = new wxPanel(m_rootPanel);
+    m_iceControlsPanel->SetBackgroundColour(kBgDark);
+    auto* iceCtrlSizer = new wxBoxSizer(wxVERTICAL);
 
-    m_iceChoice = new wxChoice(this, wxID_ANY);
+    auto* iceRow = new wxBoxSizer(wxHORIZONTAL);
+    iceRow->Add(MakeLabel(m_iceControlsPanel, "Ice:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+
+    m_iceChoice = new wxChoice(m_iceControlsPanel, wxID_ANY);
     for (const auto& p : m_iceRegistry.GetProviders()) {
         m_iceChoice->Append(p.displayName);
     }
     m_iceChoice->SetSelection(0);
     iceRow->Add(m_iceChoice, 1, wxEXPAND | wxRIGHT, 4);
 
-    m_dlIceBtn = new wxButton(this, wxID_ANY, "Get", wxDefaultPosition, wxSize(44, -1));
+    m_dlIceBtn = new wxButton(m_iceControlsPanel, wxID_ANY, "Get", wxDefaultPosition, wxSize(44, -1));
     m_dlIceBtn->SetToolTip("Download selected ice chart directly");
     m_dlIceBtn->Bind(wxEVT_BUTTON, &ViewerDialog::OnDownloadIce, this);
     iceRow->Add(m_dlIceBtn, 0, wxRIGHT, 4);
 
-    auto* webBtn = new wxButton(this, wxID_ANY, "Web", wxDefaultPosition, wxSize(44, -1));
+    auto* webBtn = new wxButton(m_iceControlsPanel, wxID_ANY, "Web", wxDefaultPosition, wxSize(44, -1));
     webBtn->SetToolTip("Open download page in browser (drag & drop file here)");
     webBtn->Bind(wxEVT_BUTTON, &ViewerDialog::OnOpenIceWeb, this);
     iceRow->Add(webBtn, 0, wxRIGHT, 4);
 
-    m_masterIceBtn = new wxToggleButton(this, wxID_ANY, "Ice: ON", wxDefaultPosition, wxSize(64, -1));
+    m_masterIceBtn = new wxToggleButton(m_iceControlsPanel, wxID_ANY, "Ice: ON", wxDefaultPosition, wxSize(64, -1));
     m_masterIceBtn->SetValue(true);
     m_masterIceBtn->SetToolTip("Master switch: quickly show or hide all ice charts");
     m_masterIceBtn->Bind(wxEVT_TOGGLEBUTTON, &ViewerDialog::OnMasterIceToggle, this);
     iceRow->Add(m_masterIceBtn, 0);
 
-    mainSizer->Add(iceRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
+    iceCtrlSizer->Add(iceRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
 
-    // --- 7. Loaded Ice Layers Manager (with Publication Dates) ---
     auto* layerRow = new wxBoxSizer(wxHORIZONTAL);
-    m_iceLayerList = new wxCheckListBox(this, wxID_ANY, wxDefaultPosition, wxSize(-1, 64));
+    m_iceLayerList = new wxCheckListBox(m_iceControlsPanel, wxID_ANY, wxDefaultPosition, wxSize(-1, 64));
     m_iceLayerList->SetBackgroundColour(kBgPanel);
     m_iceLayerList->SetForegroundColour(kFgLight);
     m_iceLayerList->Bind(wxEVT_CHECKLISTBOX, &ViewerDialog::OnIceLayerToggled, this);
     layerRow->Add(m_iceLayerList, 1, wxEXPAND | wxRIGHT, 4);
 
-    auto* removeBtn = new wxButton(this, wxID_ANY, "✕", wxDefaultPosition, wxSize(28, 28));
+    auto* removeBtn = new wxButton(m_iceControlsPanel, wxID_ANY, "✕", wxDefaultPosition, wxSize(28, 28));
     removeBtn->SetToolTip("Remove selected ice chart layer");
     removeBtn->Bind(wxEVT_BUTTON, &ViewerDialog::OnRemoveIceLayer, this);
     layerRow->Add(removeBtn, 0, wxALIGN_TOP);
 
-    mainSizer->Add(layerRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
+    iceCtrlSizer->Add(layerRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
 
-    // --- 8. Status Bar ---
-    m_statusText = MakeLabel(this, "Ready. Drag & drop .kmz/.zip/.shp ice charts here.", kFgMuted);
-    mainSizer->Add(m_statusText, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
+    m_statusText = MakeLabel(m_iceControlsPanel, "Ready. Drag & drop .kmz/.zip/.shp ice charts here.", kFgMuted);
+    iceCtrlSizer->Add(m_statusText, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
+
+    m_iceControlsPanel->SetSizer(iceCtrlSizer);
+    mainSizer->Add(m_iceControlsPanel, 0, wxEXPAND);
+
+    m_rootPanel->SetSizer(mainSizer);
+
+    auto* frameSizer = new wxBoxSizer(wxVERTICAL);
+    frameSizer->Add(m_rootPanel, 1, wxEXPAND);
+    SetSizerAndFit(frameSizer);
 
     RefreshRouteList();
     RefreshIceLayerList();
-    SetSizerAndFit(mainSizer);
+
+    if (OpenMeteoClient::LoadForecastCache(m_forecast)) {
+        m_latInput->SetValue(wxString::Format("%.4f", m_forecast.lat));
+        m_lonInput->SetValue(wxString::Format("%.4f", m_forecast.lon));
+        int maxIdx = static_cast<int>(m_forecast.hourly.size()) - 1;
+        if (maxIdx > 0) m_timeScrubber->SetRange(0, maxIdx);
+        UpdateWeatherDisplay(0);
+        m_statusText->SetLabel(wxString::Format("Cached: %s | Run: %s",
+                                                m_forecast.fetchedAtUtc, m_forecast.modelRunUtc));
+    }
+}
+
+void ViewerDialog::OnClose(wxCloseEvent& event) {
+    Hide();
+    RequestRefresh(GetOCPNCanvasWindow());
+}
+
+void ViewerDialog::OnCompactToggle(wxCommandEvent& event) {
+    bool compact = m_compactBtn->GetValue();
+    m_topControlsPanel->Show(!compact);
+    m_iceControlsPanel->Show(!compact);
+    m_compactBtn->SetLabel(compact ? "Expand" : "Compact");
+    m_rootPanel->Layout();
+    Fit();
+}
+
+bool ViewerDialog::GetScrubMarker(double& outLat, double& outLon, double& outCourseDeg, int& outHour) const {
+    if (!m_hasScrubMarker) return false;
+    outLat = m_markerLat;
+    outLon = m_markerLon;
+    outCourseDeg = m_markerCourse;
+    outHour = m_markerHour;
+    return true;
 }
 
 void ViewerDialog::RefreshIceLayerList() {
@@ -224,6 +329,8 @@ void ViewerDialog::RefreshRouteList() {
     m_routeChoice->Clear();
     m_routeGuids.clear();
     m_activeRouteWpts.clear();
+    m_routeSamples.clear();
+    m_hasScrubMarker = false;
 
     m_routeChoice->Append("(Point Mode)");
     m_routeGuids.push_back("");
@@ -242,8 +349,15 @@ void ViewerDialog::RefreshRouteList() {
 
 void ViewerDialog::LoadSelectedRoute() {
     m_activeRouteWpts.clear();
+    m_routeSamples.clear();
+    m_hasScrubMarker = false;
+
     int sel = m_routeChoice->GetSelection();
-    if (sel <= 0 || sel >= static_cast<int>(m_routeGuids.size())) return;
+    if (sel <= 0 || sel >= static_cast<int>(m_routeGuids.size())) {
+        UpdateWeatherDisplay(m_timeScrubber->GetValue());
+        RequestRefresh(GetOCPNCanvasWindow());
+        return;
+    }
 
     auto route = GetRoute_Plugin(m_routeGuids[sel]);
     if (!route || !route->pWaypointList) return;
@@ -263,41 +377,9 @@ void ViewerDialog::LoadSelectedRoute() {
 bool ViewerDialog::InterpolateRouteAtHour(int hourIndex, double& outLat, double& outLon,
                                           double& outCourseDeg, double& outDistNm, double& outTotalNm) const {
     if (m_activeRouteWpts.size() < 2) return false;
-
-    double totalNm = 0.0;
-    for (size_t i = 0; i + 1 < m_activeRouteWpts.size(); ++i) {
-        totalNm += DistanceNm(m_activeRouteWpts[i].lat, m_activeRouteWpts[i].lon,
-                              m_activeRouteWpts[i + 1].lat, m_activeRouteWpts[i + 1].lon);
-    }
-    outTotalNm = totalNm;
-
     double targetNm = static_cast<double>(hourIndex) * static_cast<double>(m_speedSpin->GetValue());
-    if (targetNm >= totalNm) {
-        outDistNm = totalNm;
-        size_t last = m_activeRouteWpts.size() - 1;
-        outLat = m_activeRouteWpts[last].lat;
-        outLon = m_activeRouteWpts[last].lon;
-        outCourseDeg = BearingDeg(m_activeRouteWpts[last - 1].lat, m_activeRouteWpts[last - 1].lon,
-                                  m_activeRouteWpts[last].lat, m_activeRouteWpts[last].lon);
-        return true;
-    }
-
-    outDistNm = targetNm;
-    double accum = 0.0;
-    for (size_t i = 0; i + 1 < m_activeRouteWpts.size(); ++i) {
-        double legNm = DistanceNm(m_activeRouteWpts[i].lat, m_activeRouteWpts[i].lon,
-                                  m_activeRouteWpts[i + 1].lat, m_activeRouteWpts[i + 1].lon);
-        if (accum + legNm >= targetNm && legNm > 1e-6) {
-            double frac = (targetNm - accum) / legNm;
-            outLat = m_activeRouteWpts[i].lat + frac * (m_activeRouteWpts[i + 1].lat - m_activeRouteWpts[i].lat);
-            outLon = m_activeRouteWpts[i].lon + frac * (m_activeRouteWpts[i + 1].lon - m_activeRouteWpts[i].lon);
-            outCourseDeg = BearingDeg(m_activeRouteWpts[i].lat, m_activeRouteWpts[i].lon,
-                                      m_activeRouteWpts[i + 1].lat, m_activeRouteWpts[i + 1].lon);
-            return true;
-        }
-        accum += legNm;
-    }
-    return false;
+    return InterpolateWaypointsAtDistance(m_activeRouteWpts, targetNm,
+                                          outLat, outLon, outCourseDeg, outDistNm, outTotalNm);
 }
 
 void ViewerDialog::OnRouteSelected(wxCommandEvent& event) { LoadSelectedRoute(); }
@@ -315,8 +397,11 @@ void ViewerDialog::SetTargetPosition(double lat, double lon, bool autoFetch) {
     m_gpsCheck->SetValue(false);
     m_routeChoice->SetSelection(0);
     m_activeRouteWpts.clear();
+    m_routeSamples.clear();
+    m_hasScrubMarker = false;
     m_latInput->SetValue(wxString::Format("%.4f", lat));
     m_lonInput->SetValue(wxString::Format("%.4f", lon));
+    RequestRefresh(GetOCPNCanvasWindow());
     if (autoFetch) TriggerFetch();
 }
 
@@ -354,11 +439,34 @@ void ViewerDialog::UpdateWeatherDisplay(int index) {
         int hdgInt = static_cast<int>(std::round(rCourse)) % 360;
         m_hdgSpin->SetValue(hdgInt);
         m_compass->SetShipHeading(rCourse);
+
+        m_hasScrubMarker = true;
+        m_markerLat = rLat;
+        m_markerLon = rLon;
+        m_markerCourse = rCourse;
+        m_markerHour = index;
+        RequestRefresh(GetOCPNCanvasWindow());
+    } else {
+        m_hasScrubMarker = false;
     }
 
-    if (m_forecast.hourly.empty()) {
+    const PointForecast* activeForecast = &m_forecast;
+    if (onRoute && !m_routeSamples.empty()) {
+        const RouteForecastSample* nearest = &m_routeSamples.front();
+        double bestDiff = std::abs(nearest->distNm - rDist);
+        for (const auto& s : m_routeSamples) {
+            double diff = std::abs(s.distNm - rDist);
+            if (diff < bestDiff) {
+                bestDiff = diff;
+                nearest = &s;
+            }
+        }
+        activeForecast = &nearest->forecast;
+    }
+
+    if (activeForecast->hourly.empty()) {
         if (onRoute) {
-            m_timeLabel->SetLabel(wxString::Format("+%02dh | Route %.1f / %.1f NM (COG %03.0f°)",
+            m_timeLabel->SetLabel(wxString::Format("+%02dh | %.1f/%.1f NM (COG %03.0f°)",
                                                    index, rDist, rTotal, rCourse));
         } else {
             m_timeLabel->SetLabel(wxString::Format("Forecast Offset: +%02dh UTC (no data)", index));
@@ -367,16 +475,16 @@ void ViewerDialog::UpdateWeatherDisplay(int index) {
     }
 
     if (index < 0) index = 0;
-    if (index >= static_cast<int>(m_forecast.hourly.size())) {
-        index = static_cast<int>(m_forecast.hourly.size()) - 1;
+    if (index >= static_cast<int>(activeForecast->hourly.size())) {
+        index = static_cast<int>(activeForecast->hourly.size()) - 1;
     }
 
-    const auto& pt = m_forecast.hourly[index];
+    const auto& pt = activeForecast->hourly[index];
     if (onRoute) {
-        m_timeLabel->SetLabel(wxString::Format("%s UTC (+%dh) | %.1f/%.1f NM",
+        m_timeLabel->SetLabel(wxString::Format("%s (+%dh) | %.0f/%.0f NM",
                                                pt.isoTime, index, rDist, rTotal));
     } else {
-        m_timeLabel->SetLabel(wxString::Format("Forecast: %s UTC  (+%dh)", pt.isoTime, index));
+        m_timeLabel->SetLabel(wxString::Format("%s UTC (+%dh)", pt.isoTime, index));
     }
     m_compass->SetWeatherPoint(pt, true);
 }
@@ -408,20 +516,88 @@ void ViewerDialog::OnRemoveIceLayer(wxCommandEvent& event) {
 void ViewerDialog::OnFetchWeather(wxCommandEvent& event) { TriggerFetch(); }
 
 void ViewerDialog::TriggerFetch() {
+    bool useBestMatch = (m_modelChoice->GetSelection() == 1);
+
+    // Batch route weather mode (up to 30 points along track in 1 single API call)
+    if (m_activeRouteWpts.size() >= 2) {
+        auto wpts = m_activeRouteWpts;
+        int sog = m_speedSpin->GetValue();
+        m_fetchBtn->Disable();
+        m_statusText->SetLabel("Batch-fetching 15-day weather along route...");
+
+        std::thread([this, wpts = std::move(wpts), sog, useBestMatch]() {
+            double totalNm = 0.0;
+            for (size_t i = 0; i + 1 < wpts.size(); ++i) {
+                totalNm += DistanceNm(wpts[i].lat, wpts[i].lon, wpts[i + 1].lat, wpts[i + 1].lon);
+            }
+            double maxCoveredNm = std::min(totalNm, 360.0 * static_cast<double>(sog));
+            // Sample roughly every 40 NM, capped at 30 points in a single batch HTTP call
+            int numSamples = std::clamp(static_cast<int>(std::ceil(maxCoveredNm / 40.0)) + 1, 2, 30);
+
+            std::vector<std::pair<double, double>> coords;
+            std::vector<double> dists;
+            coords.reserve(numSamples);
+            dists.reserve(numSamples);
+
+            for (int i = 0; i < numSamples; ++i) {
+                double targetNm = (numSamples > 1)
+                                      ? (maxCoveredNm * static_cast<double>(i) / static_cast<double>(numSamples - 1))
+                                      : 0.0;
+                double sLat = 0.0, sLon = 0.0, sCourse = 0.0, sClamped = 0.0, sTotal = 0.0;
+                if (InterpolateWaypointsAtDistance(wpts, targetNm, sLat, sLon, sCourse, sClamped, sTotal)) {
+                    coords.push_back({sLat, sLon});
+                    dists.push_back(sClamped);
+                }
+            }
+
+            std::vector<PointForecast> forecasts;
+            std::string err;
+            bool ok = OpenMeteoClient::FetchBatchForecasts(coords, useBestMatch, forecasts, err, 15);
+
+            std::vector<RouteForecastSample> samples;
+            if (ok) {
+                for (size_t i = 0; i < forecasts.size() && i < dists.size(); ++i) {
+                    samples.push_back({dists[i], coords[i].first, coords[i].second, std::move(forecasts[i])});
+                }
+            }
+
+            CallAfter([this, ok, samples = std::move(samples), err = std::move(err)]() mutable {
+                m_fetchBtn->Enable();
+                if (!ok || samples.empty()) {
+                    m_statusText->SetLabel("Route fetch error: " + err);
+                    return;
+                }
+                m_routeSamples = std::move(samples);
+                m_forecast = m_routeSamples.front().forecast;
+                OpenMeteoClient::SaveForecastCache(m_forecast);
+
+                int maxIdx = static_cast<int>(m_forecast.hourly.size()) - 1;
+                if (maxIdx > 0) m_timeScrubber->SetRange(0, maxIdx);
+                UpdateWeatherDisplay(m_timeScrubber->GetValue());
+                m_statusText->SetLabel(wxString::Format("Route (%zu pts, 15d) | Fetched: %s | Run: %s",
+                                                        m_routeSamples.size(),
+                                                        m_forecast.fetchedAtUtc,
+                                                        m_forecast.modelRunUtc));
+            });
+        }).detach();
+        return;
+    }
+
+    // Single-point 15-day weather mode
     double lat = 0.0, lon = 0.0;
     if (!m_latInput->GetValue().ToDouble(&lat) || !m_lonInput->GetValue().ToDouble(&lon)) {
         m_statusText->SetLabel("Invalid Lat/Lon values.");
         return;
     }
 
-    bool useBestMatch = (m_modelChoice->GetSelection() == 1);
+    m_routeSamples.clear();
     m_fetchBtn->Disable();
-    m_statusText->SetLabel("Fetching Open-Meteo ECMWF + Marine...");
+    m_statusText->SetLabel("Fetching 15-day ECMWF + Marine...");
 
     std::thread([this, lat, lon, useBestMatch]() {
         PointForecast result;
         std::string err;
-        bool ok = OpenMeteoClient::FetchPointForecast(lat, lon, useBestMatch, result, err);
+        bool ok = OpenMeteoClient::FetchPointForecast(lat, lon, useBestMatch, result, err, 15);
 
         CallAfter([this, ok, result = std::move(result), err = std::move(err)]() {
             m_fetchBtn->Enable();
@@ -430,12 +606,13 @@ void ViewerDialog::TriggerFetch() {
                 return;
             }
             m_forecast = result;
+            OpenMeteoClient::SaveForecastCache(m_forecast);
             int maxIdx = static_cast<int>(m_forecast.hourly.size()) - 1;
             if (maxIdx > 0) {
                 m_timeScrubber->SetRange(0, maxIdx);
             }
             UpdateWeatherDisplay(m_timeScrubber->GetValue());
-            m_statusText->SetLabel(wxString::Format("Fetched: %s | Run: %s",
+            m_statusText->SetLabel(wxString::Format("15d Fetched: %s | Run: %s",
                                                     m_forecast.fetchedAtUtc, m_forecast.modelRunUtc));
         });
     }).detach();

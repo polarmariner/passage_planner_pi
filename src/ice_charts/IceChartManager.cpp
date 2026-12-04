@@ -72,7 +72,6 @@ double ReadLEDouble(const unsigned char* p) {
     return v;
 }
 
-// Extracts YYYY-MM-DD from filenames containing YYYYMMDD or USNIC's YYYYDDD (day-of-year)
 std::string ExtractDateFromText(const std::string& text) {
     for (size_t i = 0; i + 7 < text.size(); ++i) {
         if (text[i] == '2' && text[i + 1] == '0' &&
@@ -85,7 +84,6 @@ std::string ExtractDateFromText(const std::string& text) {
             int year = std::stoi(text.substr(i, 4));
             if (year < 2015 || year > 2035) continue;
 
-            // Check YYYYMMDD first
             if (i + 7 < text.size() && std::isdigit(static_cast<unsigned char>(text[i + 7]))) {
                 int month = std::stoi(text.substr(i + 4, 2));
                 int day   = std::stoi(text.substr(i + 6, 2));
@@ -96,7 +94,6 @@ std::string ExtractDateFromText(const std::string& text) {
                 }
             }
 
-            // Check USNIC YYYYDDD (e.g. 2026337)
             int doy = std::stoi(text.substr(i + 4, 3));
             if (doy >= 1 && doy <= 366) {
                 std::tm t{};
@@ -151,7 +148,6 @@ bool ReadDbfAttributes(const std::string& dbfPath, std::vector<DbfRecordAttr>& o
                                     std::istreambuf_iterator<char>());
     if (buf.size() < 32) return false;
 
-    // dBase III header date (bytes 1-3: YY since 1900, MM, DD)
     int yy = 1900 + static_cast<int>(buf[1]);
     int mm = static_cast<int>(buf[2]);
     int dd = static_cast<int>(buf[3]);
@@ -172,7 +168,7 @@ bool ReadDbfAttributes(const std::string& dbfPath, std::vector<DbfRecordAttr>& o
         size_t len = 0;
     };
     std::vector<FieldDef> fields;
-    size_t fieldOffset = 1; // byte 0 of each record is deletion flag
+    size_t fieldOffset = 1;
 
     for (size_t pos = 32; pos + 32 <= headerLen && buf[pos] != 0x0D; pos += 32) {
         char rawName[12] = {};
@@ -207,58 +203,44 @@ bool ReadDbfAttributes(const std::string& dbfPath, std::vector<DbfRecordAttr>& o
     return !outRows.empty();
 }
 
-// Returns false if the polygon should be skipped (e.g., Land or Ice-Free Water)
 bool ApplyWmoColor(IceFeature& feat, const DbfRecordAttr& attr) {
     std::string pt = ToLower(attr.polyType);
     std::string ic = ToLower(attr.iceCode);
     std::string ct = Trim(attr.ct);
 
-    // Hide land and ice-free water polygons
     if (pt == "l" || pt == "w" || ct == "00" || ic == "ice free" || ic == "land") {
         return false;
     }
 
-    // Fast Ice (10/10 Fast) -> WMO Grey
     if (ct == "92" || ic.find("fast") != std::string::npos || ic == "fa") {
         feat.r = 156; feat.g = 163; feat.b = 175; feat.a = 115;
         return true;
     }
-
-    // Very Close Drift / Pack Ice (9-10/10) -> WMO Red
     if (ct == "90" || ct == "91" || ic.find("pack") != std::string::npos || ic.find("very close") != std::string::npos) {
         feat.r = 239; feat.g = 68; feat.b = 68; feat.a = 90;
         return true;
     }
-
-    // Close Drift Ice (7-8/10) -> WMO Orange
     if (ct == "70" || ct == "78" || ct == "79" || ct == "80" || ct == "81" || ct == "89" ||
         ic.find("close drift") != std::string::npos) {
         feat.r = 249; feat.g = 115; feat.b = 22; feat.a = 85;
         return true;
     }
-
-    // Open Drift Ice / MIZ (4-6/10) -> WMO Yellow
     if (ct == "40" || ct == "46" || ct == "50" || ct == "56" || ct == "60" || ct == "67" ||
         ic.find("miz") != std::string::npos || ic.find("marginal") != std::string::npos ||
         ic.find("open drift") != std::string::npos) {
         feat.r = 250; feat.g = 204; feat.b = 21; feat.a = 80;
         return true;
     }
-
-    // Very Open Drift Ice (1-3/10) -> WMO Green
     if (ct == "10" || ct == "13" || ct == "20" || ct == "23" || ct == "30" || ct == "34" ||
         ic.find("very open") != std::string::npos) {
         feat.r = 34; feat.g = 197; feat.b = 94; feat.a = 75;
         return true;
     }
-
-    // Open Water (<1/10) -> Light Blue
     if (ct == "01" || ct == "02" || ic.find("open water") != std::string::npos) {
         feat.r = 56; feat.g = 189; feat.b = 248; feat.a = 55;
         return true;
     }
 
-    // Default fallback -> Cyan
     feat.r = 34; feat.g = 211; feat.b = 238; feat.a = 85;
     return true;
 }
@@ -349,12 +331,10 @@ bool IceChartManager::ParseShpFile(const std::string& shpPath, const std::string
                                     std::istreambuf_iterator<char>());
     if (buf.size() < 100) return false;
 
-    // 1. Try to extract publication date from shapefile name
     if (outDate.empty()) {
         outDate = ExtractDateFromText(fs::path(shpPath).filename().string());
     }
 
-    // 2. Load companion .dbf for WMO ice categories & header date fallback
     std::vector<DbfRecordAttr> dbfRows;
     std::string dbfDate;
     fs::path dbfPath = fs::path(shpPath);
@@ -496,17 +476,28 @@ bool IceChartManager::ExtractArchiveAndParse(const std::string& archivePath, con
     return parsedAny;
 }
 
+void IceChartManager::SaveLayerManifestLocked() const {
+    fs::path manifest = fs::path(GetCacheDir()) / "layers.txt";
+    std::ofstream ofs(manifest);
+    if (!ofs) return;
+    for (const auto& l : m_layers) {
+        ofs << l.id << "|" << l.displayName << "|" << l.sourcePath << "|" << (l.visible ? "1" : "0") << "\n";
+    }
+}
+
 void IceChartManager::UpsertLayer(IceChartLayer&& layer) {
     std::lock_guard<std::mutex> lock(m_mutex);
     for (auto& existing : m_layers) {
         if (existing.id == layer.id) {
             existing = std::move(layer);
             m_overlayVisible = true;
+            SaveLayerManifestLocked();
             return;
         }
     }
     m_layers.push_back(std::move(layer));
     m_overlayVisible = true;
+    SaveLayerManifestLocked();
 }
 
 bool IceChartManager::DownloadProvider(const IceProviderInfo& provider, std::string& outStatus) {
@@ -528,6 +519,7 @@ bool IceChartManager::DownloadProvider(const IceProviderInfo& provider, std::str
     IceChartLayer layer;
     layer.id = provider.key;
     layer.displayName = provider.displayName;
+    layer.sourcePath = dlPath.string();
     layer.visible = true;
 
     std::string err;
@@ -557,15 +549,20 @@ bool IceChartManager::LoadLocalFile(const std::string& filePath, std::string& ou
     layer.displayName = p.stem().string();
     layer.visible = true;
 
+    fs::path cachedCopy = fs::path(GetCacheDir()) / ("local_" + p.filename().string());
+    std::error_code copyEc;
+    fs::copy_file(p, cachedCopy, fs::copy_options::overwrite_existing, copyEc);
+    layer.sourcePath = fs::exists(cachedCopy) ? cachedCopy.string() : filePath;
+
     std::string ext = ToLower(p.extension().string());
     bool ok = false;
     std::string err;
 
     if (ext == ".kmz" || ext == ".zip") {
         fs::path extractDir = fs::path(GetCacheDir()) / ("local_" + p.stem().string());
-        ok = ExtractArchiveAndParse(filePath, extractDir.string(), layer.features, layer.publishedDate, err);
+        ok = ExtractArchiveAndParse(layer.sourcePath, extractDir.string(), layer.features, layer.publishedDate, err);
     } else if (ext == ".kml") {
-        std::ifstream ifs(filePath);
+        std::ifstream ifs(layer.sourcePath);
         std::ostringstream ss;
         ss << ifs.rdbuf();
         ok = ParseKmlString(ss.str(), layer.features, layer.publishedDate);
@@ -580,7 +577,7 @@ bool IceChartManager::LoadLocalFile(const std::string& filePath, std::string& ou
             ss << ifs.rdbuf();
             prjText = ss.str();
         }
-        ok = ParseShpFile(filePath, prjText, layer.features, layer.publishedDate);
+        ok = ParseShpFile(layer.sourcePath, prjText, layer.features, layer.publishedDate);
         if (!ok) err = "No ice vectors found in Shapefile.";
     } else {
         outStatus = "Drop a .kmz, .kml, .zip, or .shp ice chart file.";
@@ -601,6 +598,58 @@ bool IceChartManager::LoadLocalFile(const std::string& filePath, std::string& ou
     return true;
 }
 
+void IceChartManager::LoadCachedLayers() {
+    fs::path manifest = fs::path(GetCacheDir()) / "layers.txt";
+    std::ifstream ifs(manifest);
+    if (!ifs) return;
+
+    std::vector<IceChartLayer> restored;
+    std::string line;
+    while (std::getline(ifs, line)) {
+        if (line.empty()) continue;
+        std::stringstream ss(line);
+        std::string id, name, pathStr, visStr;
+        if (!std::getline(ss, id, '|') || !std::getline(ss, name, '|') ||
+            !std::getline(ss, pathStr, '|') || !std::getline(ss, visStr)) {
+            continue;
+        }
+        if (!fs::exists(pathStr)) continue;
+
+        IceChartLayer layer;
+        layer.id = id;
+        layer.displayName = name;
+        layer.sourcePath = pathStr;
+        layer.visible = (visStr == "1");
+
+        std::string ext = ToLower(fs::path(pathStr).extension().string());
+        std::string err;
+        bool ok = false;
+
+        if (ext == ".kmz" || ext == ".zip") {
+            fs::path extractDir = fs::path(GetCacheDir()) / (id + "_extracted");
+            ok = ExtractArchiveAndParse(pathStr, extractDir.string(), layer.features, layer.publishedDate, err);
+        } else if (ext == ".kml") {
+            std::ifstream kifs(pathStr);
+            std::ostringstream kss;
+            kss << kifs.rdbuf();
+            ok = ParseKmlString(kss.str(), layer.features, layer.publishedDate);
+        } else if (ext == ".shp") {
+            ok = ParseShpFile(pathStr, "", layer.features, layer.publishedDate);
+        }
+
+        if (ok && !layer.features.empty()) {
+            if (layer.publishedDate.empty()) layer.publishedDate = "Unknown date";
+            restored.push_back(std::move(layer));
+        }
+    }
+
+    if (!restored.empty()) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_layers = std::move(restored);
+        m_overlayVisible = true;
+    }
+}
+
 std::vector<IceLayerSummary> IceChartManager::GetLayerSummaries() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<IceLayerSummary> out;
@@ -616,6 +665,7 @@ void IceChartManager::SetLayerVisible(const std::string& id, bool visible) {
     for (auto& l : m_layers) {
         if (l.id == id) {
             l.visible = visible;
+            SaveLayerManifestLocked();
             return;
         }
     }
@@ -626,6 +676,7 @@ void IceChartManager::RemoveLayer(const std::string& id) {
     m_layers.erase(std::remove_if(m_layers.begin(), m_layers.end(),
                                   [&id](const IceChartLayer& l) { return l.id == id; }),
                    m_layers.end());
+    SaveLayerManifestLocked();
 }
 
 void IceChartManager::SetOverlayVisible(bool visible) {

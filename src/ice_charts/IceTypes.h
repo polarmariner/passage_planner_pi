@@ -42,6 +42,7 @@ struct IceChartLayer {
     std::string id;
     std::string displayName;
     std::string publishedDate; // Actual chart date (YYYY-MM-DD), not download time
+    std::string sourcePath;    // Cached file path for offline reload
     bool visible = true;
     std::vector<IceFeature> features;
 };

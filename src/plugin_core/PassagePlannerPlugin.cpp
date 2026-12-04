@@ -17,7 +17,9 @@
 
 namespace {
 
-// Lightweight ear-clipping triangulator for concave ice polygons in screen space
+constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegToRad = kPi / 180.0;
+
 double Cross2D(const wxPoint& a, const wxPoint& b, const wxPoint& c) {
     return static_cast<double>(b.x - a.x) * (c.y - a.y) -
            static_cast<double>(b.y - a.y) * (c.x - a.x);
@@ -35,7 +37,6 @@ bool PointInTriangle(const wxPoint& p, const wxPoint& a, const wxPoint& b, const
 void DrawFilledPolygonGL(const std::vector<wxPoint>& rawPts) {
     if (rawPts.size() < 3) return;
 
-    // Simplify consecutive vertices closer than 2px for fast triangulation
     std::vector<wxPoint> poly;
     poly.reserve(rawPts.size());
     for (const auto& pt : rawPts) {
@@ -46,7 +47,6 @@ void DrawFilledPolygonGL(const std::vector<wxPoint>& rawPts) {
     if (poly.size() >= 2 && poly.front() == poly.back()) poly.pop_back();
     if (poly.size() < 3 || poly.size() > 1500) return;
 
-    // Ensure CCW winding
     double area2 = 0.0;
     for (size_t i = 0; i < poly.size(); ++i) {
         const auto& a = poly[i];
@@ -97,6 +97,44 @@ void DrawFilledPolygonGL(const std::vector<wxPoint>& rawPts) {
     glEnd();
 }
 
+void DrawScrubMarkerGL(const wxPoint& p, double courseDeg) {
+    const float rOuter = 10.0f;
+    const float rInner = 6.0f;
+
+    // Outer dark halo
+    glColor4ub(15, 23, 42, 220);
+    glBegin(GL_TRIANGLE_FAN);
+    glVertex2f(static_cast<float>(p.x), static_cast<float>(p.y));
+    for (int i = 0; i <= 24; ++i) {
+        double a = (2.0 * kPi * i) / 24.0;
+        glVertex2f(static_cast<float>(p.x + rOuter * std::cos(a)),
+                   static_cast<float>(p.y + rOuter * std::sin(a)));
+    }
+    glEnd();
+
+    // Inner bright cyan dot
+    glColor4ub(34, 211, 238, 255);
+    glBegin(GL_TRIANGLE_FAN);
+    glVertex2f(static_cast<float>(p.x), static_cast<float>(p.y));
+    for (int i = 0; i <= 24; ++i) {
+        double a = (2.0 * kPi * i) / 24.0;
+        glVertex2f(static_cast<float>(p.x + rInner * std::cos(a)),
+                   static_cast<float>(p.y + rInner * std::sin(a)));
+    }
+    glEnd();
+
+    // Heading vector pointer
+    double rad = courseDeg * kDegToRad;
+    float dx = static_cast<float>(std::sin(rad));
+    float dy = static_cast<float>(-std::cos(rad));
+    glLineWidth(2.5f);
+    glColor4ub(255, 255, 255, 240);
+    glBegin(GL_LINES);
+    glVertex2f(static_cast<float>(p.x), static_cast<float>(p.y));
+    glVertex2f(static_cast<float>(p.x) + dx * 22.0f, static_cast<float>(p.y) + dy * 22.0f);
+    glEnd();
+}
+
 } // namespace
 
 static wxBitmap MakeSimpleIcon(int size) {
@@ -134,6 +172,8 @@ int PassagePlannerPlugin::Init() {
 
     wxMenuItem* pmi = new wxMenuItem(nullptr, -1, "Passage Planner: Weather Here");
     m_contextMenuId = AddCanvasContextMenuItem(pmi, this);
+
+    m_iceManager.LoadCachedLayers();
 
     return WANTS_TOOLBAR_CALLBACK | WANTS_CONFIG |
            WANTS_OVERLAY_CALLBACK | WANTS_OPENGL_OVERLAY_CALLBACK |
@@ -203,35 +243,63 @@ void PassagePlannerPlugin::OnContextMenuItemCallback(int id) {
 }
 
 bool PassagePlannerPlugin::RenderOverlay(wxDC& dc, PlugIn_ViewPort* vp) {
-    if (!vp || !m_iceManager.IsOverlayVisible()) return false;
-    auto features = m_iceManager.GetFeatures();
-    if (features.empty()) return false;
+    if (!vp) return false;
+    bool drewAnything = false;
 
-    for (const auto& feat : features) {
-        if (feat.points.size() < 2) continue;
-        std::vector<wxPoint> pts;
-        pts.reserve(feat.points.size());
-        for (const auto& ll : feat.points) {
-            wxPoint p;
-            GetCanvasPixLL(vp, &p, ll.lat, ll.lon);
-            pts.push_back(p);
-        }
+    if (m_iceManager.IsOverlayVisible()) {
+        auto features = m_iceManager.GetFeatures();
+        for (const auto& feat : features) {
+            if (feat.points.size() < 2) continue;
+            std::vector<wxPoint> pts;
+            pts.reserve(feat.points.size());
+            for (const auto& ll : feat.points) {
+                wxPoint p;
+                GetCanvasPixLL(vp, &p, ll.lat, ll.lon);
+                pts.push_back(p);
+            }
 
-        dc.SetPen(wxPen(wxColour(feat.r, feat.g, feat.b), 2));
-        if (feat.isPolygon && pts.size() >= 3) {
-            dc.SetBrush(wxBrush(wxColour(feat.r, feat.g, feat.b, feat.a)));
-            dc.DrawPolygon(static_cast<int>(pts.size()), pts.data());
-        } else {
-            dc.DrawLines(static_cast<int>(pts.size()), pts.data());
+            dc.SetPen(wxPen(wxColour(feat.r, feat.g, feat.b), 2));
+            if (feat.isPolygon && pts.size() >= 3) {
+                dc.SetBrush(wxBrush(wxColour(feat.r, feat.g, feat.b, feat.a)));
+                dc.DrawPolygon(static_cast<int>(pts.size()), pts.data());
+            } else {
+                dc.DrawLines(static_cast<int>(pts.size()), pts.data());
+            }
+            drewAnything = true;
         }
     }
-    return true;
+
+    if (m_viewerDialog && m_viewerDialog->IsShown()) {
+        double mLat = 0.0, mLon = 0.0, mCourse = 0.0;
+        int mHour = 0;
+        if (m_viewerDialog->GetScrubMarker(mLat, mLon, mCourse, mHour)) {
+            wxPoint p;
+            GetCanvasPixLL(vp, &p, mLat, mLon);
+            dc.SetPen(wxPen(wxColour(15, 23, 42), 2));
+            dc.SetBrush(wxBrush(wxColour(34, 211, 238)));
+            dc.DrawCircle(p, 7);
+            dc.SetTextForeground(wxColour(255, 255, 255));
+            dc.DrawText(wxString::Format("+%dh", mHour), p.x + 12, p.y - 8);
+            drewAnything = true;
+        }
+    }
+
+    return drewAnything;
 }
 
 bool PassagePlannerPlugin::RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPort* vp) {
-    if (!vp || !m_iceManager.IsOverlayVisible()) return false;
-    auto features = m_iceManager.GetFeatures();
-    if (features.empty()) return false;
+    if (!vp) return false;
+
+    auto features = m_iceManager.IsOverlayVisible() ? m_iceManager.GetFeatures() : std::vector<IceFeature>{};
+
+    bool hasMarker = false;
+    double mLat = 0.0, mLon = 0.0, mCourse = 0.0;
+    int mHour = 0;
+    if (m_viewerDialog && m_viewerDialog->IsShown()) {
+        hasMarker = m_viewerDialog->GetScrubMarker(mLat, mLon, mCourse, mHour);
+    }
+
+    if (features.empty() && !hasMarker) return false;
 
     glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_LINE_BIT);
     glDisable(GL_TEXTURE_2D);
@@ -251,19 +319,23 @@ bool PassagePlannerPlugin::RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPor
             pts.push_back(p);
         }
 
-        // Translucent WMO fill for polygons
         if (feat.isPolygon && pts.size() >= 3) {
             glColor4ub(feat.r, feat.g, feat.b, feat.a);
             DrawFilledPolygonGL(pts);
         }
 
-        // Crisp 2px WMO border
         glColor4ub(feat.r, feat.g, feat.b, 235);
         glBegin(feat.isPolygon ? GL_LINE_LOOP : GL_LINE_STRIP);
         for (const auto& p : pts) {
             glVertex2i(p.x, p.y);
         }
         glEnd();
+    }
+
+    if (hasMarker) {
+        wxPoint p;
+        GetCanvasPixLL(vp, &p, mLat, mLon);
+        DrawScrubMarkerGL(p, mCourse);
     }
 
     glPopAttrib();

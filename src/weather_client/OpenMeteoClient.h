@@ -2,15 +2,26 @@
 
 #include "WeatherTypes.h"
 #include <string>
+#include <utility>
+#include <vector>
 
 class OpenMeteoClient {
 public:
-    static std::string BuildEcmwfUrl(double lat, double lon, int forecastDays = 7);
-    static std::string BuildBestMatchUrl(double lat, double lon, int forecastDays = 7);
-    static std::string BuildMarineUrl(double lat, double lon, int forecastDays = 7);
+    static std::string BuildEcmwfUrl(double lat, double lon, int forecastDays = 15);
+    static std::string BuildBestMatchUrl(double lat, double lon, int forecastDays = 15);
+    static std::string BuildMarineUrl(double lat, double lon, int forecastDays = 15);
 
-    // Fetches atmospheric + marine forecasts and merges them into outForecast.
-    // Safe to call from a background thread.
     static bool FetchPointForecast(double lat, double lon, bool useBestMatch,
-                                   PointForecast& outForecast, std::string& outError);
+                                   PointForecast& outForecast, std::string& outError,
+                                   int forecastDays = 15);
+
+    // Batch-fetches multiple lat/lon points along a route in a single HTTP request per API.
+    static bool FetchBatchForecasts(const std::vector<std::pair<double, double>>& coords,
+                                    bool useBestMatch,
+                                    std::vector<PointForecast>& outForecasts,
+                                    std::string& outError,
+                                    int forecastDays = 15);
+
+    static bool SaveForecastCache(const PointForecast& forecast);
+    static bool LoadForecastCache(PointForecast& outForecast);
 };
