@@ -9,9 +9,10 @@ if(APPLE)
     set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 endif()
 
-# Find wxWidgets (3.2 for OpenCPN 5.10.2)
+# Find wxWidgets (3.2 for OpenCPN 5.10.2) and OpenGL
 find_package(wxWidgets REQUIRED COMPONENTS core base net adv gl)
 include(${wxWidgets_USE_FILE})
+find_package(OpenGL REQUIRED)
 
 # OpenCPN Plugin API 118 (api-18)
 add_subdirectory("${CMAKE_SOURCE_DIR}/libs/opencpn-libs/api-18")
@@ -22,6 +23,8 @@ set(PLUGIN_SOURCES
     src/ice_charts/IceTypes.h
     src/ice_charts/IceProviderRegistry.h
     src/ice_charts/IceProviderRegistry.cpp
+    src/ice_charts/IceChartManager.h
+    src/ice_charts/IceChartManager.cpp
     src/weather_client/WeatherTypes.h
     src/weather_client/OpenMeteoClient.h
     src/weather_client/OpenMeteoClient.cpp
@@ -40,6 +43,7 @@ target_include_directories(${PROJECT_NAME} PRIVATE
 target_link_libraries(${PROJECT_NAME} PRIVATE
     ocpn::api
     ${wxWidgets_LIBRARIES}
+    OpenGL::GL
 )
 
 if(APPLE)

@@ -30,5 +30,6 @@ struct PointForecast {
     double lat = 0.0;
     double lon = 0.0;
     std::string fetchedAtUtc;
+    std::string modelRunUtc;
     std::vector<WeatherPoint> hourly;
 };
