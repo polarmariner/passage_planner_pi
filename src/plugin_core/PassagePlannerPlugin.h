@@ -3,6 +3,7 @@
 #include <wx/wx.h>
 #include "ocpn_plugin.h"
 #include "ice_charts/IceProviderRegistry.h"
+#include "ice_charts/IceChartManager.h"
 
 class ViewerDialog;
 
@@ -30,6 +31,9 @@ public:
     void SetPositionFixEx(PlugIn_Position_Fix_Ex& pfix) override;
     void OnContextMenuItemCallback(int id) override;
 
+    bool RenderOverlay(wxDC& dc, PlugIn_ViewPort* vp) override;
+    bool RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPort* vp) override;
+
 private:
     int m_toolId = -1;
     int m_contextMenuId = -1;
@@ -38,5 +42,6 @@ private:
 
     wxBitmap m_panelIcon;
     IceProviderRegistry m_iceRegistry;
+    IceChartManager m_iceManager;
     ViewerDialog* m_viewerDialog = nullptr;
 };
