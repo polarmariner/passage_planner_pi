@@ -1,66 +1,74 @@
 #include "IceProviderRegistry.h"
+#include <algorithm>
+#include <cctype>
 #include <sstream>
+
+namespace {
+std::string TrimCopy(const std::string& s) {
+    size_t start = 0;
+    while (start < s.size() && std::isspace(static_cast<unsigned char>(s[start]))) ++start;
+    size_t end = s.size();
+    while (end > start && std::isspace(static_cast<unsigned char>(s[end - 1]))) --end;
+    return s.substr(start, end - start);
+}
+
+std::string ToLowerCopy(std::string s) {
+    std::transform(s.begin(), s.end(), s.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return s;
+}
+} // namespace
 
 IceProviderRegistry::IceProviderRegistry() {
     m_providers = {
         {
-            IceProviderId::UsnicAntarctic,
-            "usnic_antarctic",
-            "USNIC Antarctic (Daily MIZ)",
-            "Antarctica / Southern Ocean",
-            "Shapefile ZIP / KMZ",
-            "https://usicecenter.gov/Products/AntarcData",
-            "https://usicecenter.gov/File/DownloadCurrent?pId=19",
+            IceProviderId::IceLogisticsPortal,
+            "ice_logistics_antarctic",
+            "Ice Logistics — Antarctic (Web/Drop)",
+            "Antarctic / Weddell / Peninsula",
+            "SHP/ZIP/KML",
+            "https://www.icelogistics.info/ice-charts?region=Antarctic",
+            "",
             true
         },
         {
             IceProviderId::MetNorway,
-            "met_norway",
-            "MET Norway (Svalbard / Barents)",
-            "Svalbard / Barents / E. Greenland",
-            "SIGRID-3 Shapefile ZIP",
+            "met_norway_arctic",
+            "MET Norway — Arctic Daily (Auto)",
+            "Arctic / Svalbard / Barents",
+            "SIGRID-3 ZIP",
+            "https://cryo.met.no/",
             "https://cryo.met.no/en/latest-ice-charts",
-            "https://cryo.met.no/sites/cryo/files/latest/NIS_arctic_latest_pl_a.zip",
-            false
-        },
-        {
-            IceProviderId::UsnicArctic,
-            "usnic_arctic",
-            "USNIC Arctic (Daily / Weekly)",
-            "Pan-Arctic",
-            "Shapefile ZIP / KMZ",
-            "https://usicecenter.gov/Products/ArcticData",
-            "",
-            false
+            true
         },
         {
             IceProviderId::DmiGreenland,
             "dmi_greenland",
-            "DMI (Greenland & Icebergs)",
-            "Greenland Waters",
-            "SIGRID-3 Shapefile ZIP",
-            "https://download.dmi.dk/public/ICESERVICE/",
+            "DMI Greenland (Web/Drop)",
+            "Greenland",
+            "SIGRID-3 / GeoJSON",
+            "https://ocean.dmi.dk/arctic/icecharts.php",
             "",
-            false
+            true
         },
         {
             IceProviderId::CisCanada,
             "cis_canada",
-            "Canadian Ice Service",
-            "Canadian Arctic",
-            "SIGRID-3 Shapefile ZIP",
-            "https://ice-glaces.ec.gc.ca/prods/sigrids/",
+            "Canadian Ice Service (Web/Drop)",
+            "Arctic / Canadian Waters",
+            "SIGRID-3 / SHP",
+            "https://iceweb1.cis.ec.gc.ca/",
             "",
-            false
+            true
         },
         {
-            IceProviderId::IceLogisticsPortal,
-            "ice_logistics",
-            "Ice Logistics Portal (Global)",
-            "Arctic & Antarctic",
-            "SIGRID-3 Shapefile ZIP",
-            "https://www.icelogistics.info/ice-charts",
-            "",
+            IceProviderId::UsnicAntarctic,
+            "usnic_antarctic",
+            "USNIC Antarctic MIZ (Legacy/Auto)",
+            "Antarctic",
+            "SHP ZIP",
+            "https://usicecenter.gov/Products/AntarcticDaily",
+            "https://usicecenter.gov/File/Download?pId=19",
             false
         }
     };
@@ -101,11 +109,17 @@ std::string IceProviderRegistry::SerializeEnabledKeys() const {
 
 void IceProviderRegistry::DeserializeEnabledKeys(const std::string& csv) {
     for (auto& p : m_providers) p.enabled = false;
-    std::istringstream iss(csv);
+
+    std::stringstream ss(csv);
     std::string token;
-    while (std::getline(iss, token, ',')) {
+    while (std::getline(ss, token, ',')) {
+        std::string key = ToLowerCopy(TrimCopy(token));
+        if (key.empty()) continue;
         for (auto& p : m_providers) {
-            if (p.key == token) p.enabled = true;
+            if (ToLowerCopy(p.key) == key) {
+                p.enabled = true;
+                break;
+            }
         }
     }
 }

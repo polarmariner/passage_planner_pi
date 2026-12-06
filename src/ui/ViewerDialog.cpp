@@ -103,15 +103,17 @@ private:
 } // namespace
 
 ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, IceChartManager& iceManager)
-    : wxFrame(parent, wxID_ANY, "Passage Planner", wxDefaultPosition, wxSize(400, 540),
+    : wxFrame(parent, wxID_ANY, "Passage Planner", wxDefaultPosition, wxSize(380, 500),
               wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT),
       m_iceRegistry(iceRegistry),
       m_iceManager(iceManager) {
 
-    SetMinSize(wxSize(220, 240));
+    // Allow shrinking down small while still allowing free expansion
+    SetMinSize(wxSize(130, 145));
     Bind(wxEVT_CLOSE_WINDOW, &ViewerDialog::OnClose, this);
 
     m_rootPanel = new wxPanel(this);
+    m_rootPanel->SetMinSize(wxSize(120, 130));
     m_rootPanel->SetBackgroundColour(kBgDark);
     m_rootPanel->SetForegroundColour(kFgLight);
     m_rootPanel->SetDropTarget(new IceDropTarget(this));
@@ -184,25 +186,28 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
 
     // --- Always-Visible Time Scrubber + Compact Toggle ---
     auto* timeHeaderRow = new wxBoxSizer(wxHORIZONTAL);
-    m_timeLabel = MakeLabel(m_rootPanel, "Forecast: --  (Right-click chart or select a route)");
+    m_timeLabel = MakeLabel(m_rootPanel, "Forecast: --");
+    m_timeLabel->SetMinSize(wxSize(40, -1));
     timeHeaderRow->Add(m_timeLabel, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
 
-    m_compactBtn = new wxToggleButton(m_rootPanel, wxID_ANY, "Compact", wxDefaultPosition, wxSize(68, 22));
+    m_compactBtn = new wxToggleButton(m_rootPanel, wxID_ANY, "Compact", wxDefaultPosition, wxSize(60, 20));
+    m_compactBtn->SetMinSize(wxSize(44, 18));
     m_compactBtn->SetToolTip("Collapse controls to just the compass and time scrubber");
     m_compactBtn->Bind(wxEVT_TOGGLEBUTTON, &ViewerDialog::OnCompactToggle, this);
     timeHeaderRow->Add(m_compactBtn, 0, wxALIGN_CENTER_VERTICAL);
 
-    mainSizer->Add(timeHeaderRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+    mainSizer->Add(timeHeaderRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 4);
 
-    m_timeScrubber = new wxSlider(m_rootPanel, wxID_ANY, 0, 0, 167, wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
+    m_timeScrubber = new wxSlider(m_rootPanel, wxID_ANY, 0, 0, 167, wxDefaultPosition, wxSize(80, -1), wxSL_HORIZONTAL);
+    m_timeScrubber->SetMinSize(wxSize(60, 18));
     m_timeScrubber->Bind(wxEVT_SLIDER, &ViewerDialog::OnScrubberChanged, this);
-    mainSizer->Add(m_timeScrubber, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
+    mainSizer->Add(m_timeScrubber, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 2);
 
     // --- Always-Visible Scaling Ship-Vector Compass Panel ---
     m_compass = new CompassPanel(m_rootPanel);
-    m_compass->SetMinSize(wxSize(160, 160));
+    m_compass->SetMinSize(wxSize(70, 70));
     m_compass->SetShipHeading(m_hdgSpin->GetValue());
-    mainSizer->Add(m_compass, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
+    mainSizer->Add(m_compass, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
 
     // --- Collapsible Ice Controls + Status ---
     m_iceControlsPanel = new wxPanel(m_rootPanel);
@@ -272,7 +277,8 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
 
     auto* frameSizer = new wxBoxSizer(wxVERTICAL);
     frameSizer->Add(m_rootPanel, 1, wxEXPAND);
-    SetSizerAndFit(frameSizer);
+    SetSizer(frameSizer);
+    SetClientSize(wxSize(380, 480));
 
     RefreshRouteList();
     RefreshIceLayerList();
@@ -297,12 +303,13 @@ void ViewerDialog::OnCompactToggle(wxCommandEvent& event) {
     bool compact = m_compactBtn->GetValue();
     m_topControlsPanel->Show(!compact);
     m_iceControlsPanel->Show(!compact);
-    m_compactBtn->SetLabel(compact ? "Expand" : "Compact");
+    m_compactBtn->SetLabel(compact ? "Full" : "Compact");
     m_rootPanel->Layout();
+    Layout();
     if (compact) {
-        SetSize(wxSize(260, 290));
+        SetClientSize(wxSize(165, 175));
     } else {
-        Fit();
+        SetClientSize(wxSize(380, 480));
     }
 }
 
@@ -550,7 +557,6 @@ void ViewerDialog::TriggerFetch() {
         for (size_t i = 0; i + 1 < wpts.size(); ++i) {
             totalNm += DistanceNm(wpts[i].lat, wpts[i].lon, wpts[i + 1].lat, wpts[i + 1].lon);
         }
-        // Smart forecast window: transit days + 1-day buffer, clamped to [3, 15] days
         int transitDays = static_cast<int>(std::ceil(totalNm / (static_cast<double>(sog) * 24.0))) + 1;
         int forecastDays = std::clamp(transitDays, 3, 15);
 
@@ -611,7 +617,6 @@ void ViewerDialog::TriggerFetch() {
         return;
     }
 
-    // Single-point mode defaults to 7 days
     double lat = 0.0, lon = 0.0;
     if (!m_latInput->GetValue().ToDouble(&lat) || !m_lonInput->GetValue().ToDouble(&lon)) {
         m_statusText->SetLabel("Invalid Lat/Lon values.");
