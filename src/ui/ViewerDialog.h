@@ -46,10 +46,11 @@ public:
     WeatherOverlayMode GetOverlayMode() const { return m_overlayMode; }
     bool IsHeatTintEnabled() const { return m_heatCheck && m_heatCheck->GetValue(); }
     int GetCurrentHourIndex() const { return m_timeScrubber ? m_timeScrubber->GetValue() : 0; }
+    int GetGridCols() const { return m_gridCols; }
     const std::vector<WeatherGridPoint>& GetWeatherGrid() const { return m_weatherGrid; }
 
 private:
-    void RefreshRouteList();
+    void RefreshRouteList(bool selectActiveIfPresent = true);
     void RefreshIceLayerList();
     void LoadSelectedRoute();
     bool InterpolateRouteAtHour(int hourIndex, double& outLat, double& outLon,
@@ -81,6 +82,7 @@ private:
     PointForecast m_forecast;
     std::vector<RouteForecastSample> m_routeSamples;
     std::vector<WeatherGridPoint> m_weatherGrid;
+    int m_gridCols = 7;
 
     std::vector<wxString> m_routeGuids;
     std::vector<RouteWaypoint> m_activeRouteWpts;

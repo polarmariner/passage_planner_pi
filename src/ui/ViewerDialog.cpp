@@ -192,15 +192,15 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
     m_overlayChoice->Bind(wxEVT_CHOICE, &ViewerDialog::OnOverlayModeChanged, this);
     overlayRow->Add(m_overlayChoice, 1, wxEXPAND | wxRIGHT, 6);
 
-    m_heatCheck = new wxCheckBox(m_topControlsPanel, wxID_ANY, "Heat");
+    m_heatCheck = new wxCheckBox(m_topControlsPanel, wxID_ANY, "Contour");
     m_heatCheck->SetForegroundColour(kFgLight);
     m_heatCheck->SetValue(true);
-    m_heatCheck->SetToolTip("Show subtle intensity tint behind weather arrows");
+    m_heatCheck->SetToolTip("Show smooth contoured heat mesh behind weather arrows");
     m_heatCheck->Bind(wxEVT_CHECKBOX, &ViewerDialog::OnHeatTintToggled, this);
     overlayRow->Add(m_heatCheck, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
 
     m_gridBtn = new wxButton(m_topControlsPanel, wxID_ANY, "Grid", wxDefaultPosition, wxSize(46, -1));
-    m_gridBtn->SetToolTip("Refresh weather grid for current OpenCPN chart view");
+    m_gridBtn->SetToolTip("Refresh 7x7 weather grid for current OpenCPN chart view");
     m_gridBtn->Bind(wxEVT_BUTTON, &ViewerDialog::OnFetchGrid, this);
     overlayRow->Add(m_gridBtn, 0);
 
@@ -305,7 +305,6 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
     SetSizer(frameSizer);
     SetClientSize(wxSize(380, 510));
 
-    RefreshRouteList();
     RefreshIceLayerList();
 
     if (OpenMeteoClient::LoadForecastCache(m_forecast)) {
@@ -317,6 +316,8 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
         m_statusText->SetLabel(wxString::Format("Cached: %s | Run: %s",
                                                 m_forecast.fetchedAtUtc, m_forecast.modelRunUtc));
     }
+
+    RefreshRouteList(true);
 }
 
 void ViewerDialog::SetViewportBounds(double minLat, double maxLat, double minLon, double maxLon) {
@@ -381,24 +382,24 @@ void ViewerDialog::TriggerGridFetch() {
     }
 
     bool useBestMatch = (m_modelChoice->GetSelection() == 1);
+    int gridN = m_gridCols;
     m_gridBtn->Disable();
-    m_statusText->SetLabel("Fetching 5x5 chart weather grid...");
+    m_statusText->SetLabel(wxString::Format("Fetching %dx%d weather grid...", gridN, gridN));
 
-    std::thread([this, minLat, maxLat, minLon, maxLon, useBestMatch]() {
+    std::thread([this, minLat, maxLat, minLon, maxLon, gridN, useBestMatch]() {
         std::vector<WeatherGridPoint> grid;
         std::string err;
         bool ok = OpenMeteoClient::FetchGridForecasts(minLat, maxLat, minLon, maxLon,
-                                                        5, useBestMatch, grid, err, 7);
+                                                        gridN, useBestMatch, grid, err, 7);
 
-        CallAfter([this, ok, grid = std::move(grid), err = std::move(err)]() mutable {
+        CallAfter([this, ok, gridN, grid = std::move(grid), err = std::move(err)]() mutable {
             m_gridBtn->Enable();
             if (!ok || grid.empty()) {
                 m_statusText->SetLabel("Grid error: " + err);
                 return;
             }
             m_weatherGrid = std::move(grid);
-            m_statusText->SetLabel(wxString::Format("Loaded %zu-point chart weather grid.",
-                                                    m_weatherGrid.size()));
+            m_statusText->SetLabel(wxString::Format("Loaded %dx%d contoured grid.", gridN, gridN));
             RequestRefresh(GetOCPNCanvasWindow());
         });
     }).detach();
@@ -440,7 +441,7 @@ void ViewerDialog::HandleDroppedFile(const wxString& path) {
     }
 }
 
-void ViewerDialog::RefreshRouteList() {
+void ViewerDialog::RefreshRouteList(bool selectActiveIfPresent) {
     m_routeChoice->Clear();
     m_routeGuids.clear();
     m_activeRouteWpts.clear();
@@ -459,7 +460,13 @@ void ViewerDialog::RefreshRouteList() {
         m_routeChoice->Append(name);
         m_routeGuids.push_back(guids[i]);
     }
-    m_routeChoice->SetSelection(0);
+
+    if (selectActiveIfPresent && m_routeChoice->GetCount() > 1) {
+        m_routeChoice->SetSelection(1);
+        LoadSelectedRoute();
+    } else {
+        m_routeChoice->SetSelection(0);
+    }
 }
 
 void ViewerDialog::LoadSelectedRoute() {
@@ -500,7 +507,7 @@ bool ViewerDialog::InterpolateRouteAtHour(int hourIndex, double& outLat, double&
 void ViewerDialog::OnRouteSelected(wxCommandEvent& event) { LoadSelectedRoute(); }
 
 void ViewerDialog::OnRefreshRoutes(wxCommandEvent& event) {
-    RefreshRouteList();
+    RefreshRouteList(true);
     m_statusText->SetLabel(wxString::Format("Loaded %zu route(s) from OpenCPN.", m_routeGuids.size() - 1));
 }
 

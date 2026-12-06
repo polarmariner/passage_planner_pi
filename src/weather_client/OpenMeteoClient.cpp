@@ -394,7 +394,7 @@ bool OpenMeteoClient::FetchGridForecasts(double minLat, double maxLat, double mi
                                          std::vector<WeatherGridPoint>& outGrid,
                                          std::string& outError,
                                          int forecastDays) {
-    gridN = std::clamp(gridN, 2, 7);
+    gridN = std::clamp(gridN, 2, 8);
     minLat = std::clamp(minLat, -85.0, 85.0);
     maxLat = std::clamp(maxLat, -85.0, 85.0);
     if (maxLat <= minLat) {
@@ -405,6 +405,7 @@ bool OpenMeteoClient::FetchGridForecasts(double minLat, double maxLat, double mi
     std::vector<std::pair<double, double>> coords;
     coords.reserve(static_cast<size_t>(gridN) * static_cast<size_t>(gridN));
 
+    // Row-major grid from south (minLat) to north (maxLat) and west (minLon) to east (maxLon)
     for (int r = 0; r < gridN; ++r) {
         double lat = minLat + (maxLat - minLat) * (static_cast<double>(r) + 0.5) / static_cast<double>(gridN);
         for (int c = 0; c < gridN; ++c) {

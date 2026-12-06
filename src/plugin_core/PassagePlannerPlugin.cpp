@@ -133,7 +133,6 @@ void DrawScrubMarkerGL(const wxPoint& p, double courseDeg) {
 }
 
 void GetOverlayColor(WeatherOverlayMode mode, double val, unsigned char& r, unsigned char& g, unsigned char& b) {
-    // 4-tier marine scale: Blue/Cyan (calm) -> Green (moderate) -> Yellow/Orange (fresh/strong) -> Red (gale/heavy)
     double t1 = 10.0, t2 = 20.0, t3 = 30.0; // Wind knots
     if (mode == WeatherOverlayMode::Swell) {
         t1 = 1.5; t2 = 3.0; t3 = 5.0; // Metres
@@ -150,6 +149,95 @@ void GetOverlayColor(WeatherOverlayMode mode, double val, unsigned char& r, unsi
     } else {
         r = 239; g = 68; b = 68;   // Red
     }
+}
+
+void DrawContouredHeatMeshGL(PlugIn_ViewPort* vp, const std::vector<WeatherGridPoint>& grid,
+                              int gridCols, WeatherOverlayMode mode, int hourIdx) {
+    if (gridCols < 2 || static_cast<int>(grid.size()) < gridCols * gridCols) return;
+    int gridRows = static_cast<int>(grid.size()) / gridCols;
+    if (gridRows < 2) return;
+
+    struct CellNode {
+        wxPoint pt;
+        unsigned char r = 56, g = 189, b = 248;
+        bool valid = false;
+    };
+
+    std::vector<CellNode> nodes(grid.size());
+    for (int r = 0; r < gridRows; ++r) {
+        for (int c = 0; c < gridCols; ++c) {
+            size_t idx = static_cast<size_t>(r) * static_cast<size_t>(gridCols) + static_cast<size_t>(c);
+            const auto& gp = grid[idx];
+            if (gp.forecast.hourly.empty()) continue;
+
+            int hIdx = std::clamp(hourIdx, 0, static_cast<int>(gp.forecast.hourly.size()) - 1);
+            const auto& wpt = gp.forecast.hourly[hIdx];
+
+            double val = 0.0;
+            if (mode == WeatherOverlayMode::Wind) {
+                val = wpt.windSpeedKn;
+            } else if (mode == WeatherOverlayMode::Swell) {
+                val = wpt.swellHeightM;
+            } else if (mode == WeatherOverlayMode::Current) {
+                val = wpt.currentSpeedKn;
+            }
+
+            GetCanvasPixLL(vp, &nodes[idx].pt, gp.lat, gp.lon);
+            GetOverlayColor(mode, val, nodes[idx].r, nodes[idx].g, nodes[idx].b);
+            nodes[idx].valid = true;
+        }
+    }
+
+    // Subdivide each cell into a 3x3 bilinearly interpolated quad mesh for smooth contouring
+    const int sub = 3;
+    glBegin(GL_QUADS);
+    for (int r = 0; r + 1 < gridRows; ++r) {
+        for (int c = 0; c + 1 < gridCols; ++c) {
+            size_t i00 = static_cast<size_t>(r) * static_cast<size_t>(gridCols) + static_cast<size_t>(c);
+            size_t i10 = i00 + 1;
+            size_t i01 = static_cast<size_t>(r + 1) * static_cast<size_t>(gridCols) + static_cast<size_t>(c);
+            size_t i11 = i01 + 1;
+
+            const auto& n00 = nodes[i00];
+            const auto& n10 = nodes[i10];
+            const auto& n01 = nodes[i01];
+            const auto& n11 = nodes[i11];
+            if (!n00.valid || !n10.valid || !n01.valid || !n11.valid) continue;
+
+            for (int sr = 0; sr < sub; ++sr) {
+                double v0 = static_cast<double>(sr) / sub;
+                double v1 = static_cast<double>(sr + 1) / sub;
+                for (int sc = 0; sc < sub; ++sc) {
+                    double u0 = static_cast<double>(sc) / sub;
+                    double u1 = static_cast<double>(sc + 1) / sub;
+
+                    double uv[4][2] = {{u0, v0}, {u1, v0}, {u1, v1}, {u0, v1}};
+                    for (int k = 0; k < 4; ++k) {
+                        double u = uv[k][0];
+                        double v = uv[k][1];
+                        double w00 = (1.0 - u) * (1.0 - v);
+                        double w10 = u * (1.0 - v);
+                        double w01 = (1.0 - u) * v;
+                        double w11 = u * v;
+
+                        float px = static_cast<float>(w00 * n00.pt.x + w10 * n10.pt.x + w01 * n01.pt.x + w11 * n11.pt.x);
+                        float py = static_cast<float>(w00 * n00.pt.y + w10 * n10.pt.y + w01 * n01.pt.y + w11 * n11.pt.y);
+
+                        double rr = w00 * n00.r + w10 * n10.r + w01 * n01.r + w11 * n11.r;
+                        double gg = w00 * n00.g + w10 * n10.g + w01 * n01.g + w11 * n11.g;
+                        double bb = w00 * n00.b + w10 * n10.b + w01 * n01.b + w11 * n11.b;
+
+                        glColor4ub(static_cast<unsigned char>(std::clamp(rr, 0.0, 255.0)),
+                                   static_cast<unsigned char>(std::clamp(gg, 0.0, 255.0)),
+                                   static_cast<unsigned char>(std::clamp(bb, 0.0, 255.0)),
+                                   62);
+                        glVertex2f(px, py);
+                    }
+                }
+            }
+        }
+    }
+    glEnd();
 }
 
 void DrawWeatherArrowGL(const wxPoint& p, double dirToDeg, double lenPx,
@@ -173,7 +261,6 @@ void DrawWeatherArrowGL(const wxPoint& p, double dirToDeg, double lenPx,
     glVertex2f(ex, ey);
     glEnd();
 
-    // Arrowhead
     float headLen = 7.0f;
     float headW = 4.5f;
     glBegin(GL_TRIANGLES);
@@ -399,9 +486,15 @@ bool PassagePlannerPlugin::RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPor
         glEnd();
     }
 
-    // 2. Weather Grid Overlay (Wind / Swell / Current + Optional Heat Tint)
+    // 2. Smooth Contoured Heat Mesh + Weather Arrows
     if (hasWeatherGrid) {
         const auto& grid = m_viewerDialog->GetWeatherGrid();
+        int gridCols = m_viewerDialog->GetGridCols();
+
+        if (heatTint) {
+            DrawContouredHeatMeshGL(vp, grid, gridCols, wMode, hourIdx);
+        }
+
         for (const auto& gp : grid) {
             if (gp.forecast.hourly.empty()) continue;
             int idx = std::clamp(hourIdx, 0, static_cast<int>(gp.forecast.hourly.size()) - 1);
@@ -425,19 +518,6 @@ bool PassagePlannerPlugin::RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPor
 
             unsigned char r = 56, g = 189, b = 248;
             GetOverlayColor(wMode, val, r, g, b);
-
-            if (heatTint) {
-                glColor4ub(r, g, b, 42);
-                glBegin(GL_TRIANGLE_FAN);
-                glVertex2f(static_cast<float>(p.x), static_cast<float>(p.y));
-                for (int i = 0; i <= 20; ++i) {
-                    double a = (2.0 * kPi * i) / 20.0;
-                    glVertex2f(static_cast<float>(p.x + 36.0 * std::cos(a)),
-                               static_cast<float>(p.y + 36.0 * std::sin(a)));
-                }
-                glEnd();
-            }
-
             DrawWeatherArrowGL(p, dirTo, 26.0, r, g, b);
         }
     }
