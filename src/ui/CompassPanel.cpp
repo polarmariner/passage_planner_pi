@@ -1,200 +1,228 @@
 #include "CompassPanel.h"
 #include <wx/dcbuffer.h>
-#include <wx/graphics.h>
+#include <algorithm>
 #include <cmath>
-#include <memory>
 
 namespace {
 constexpr double kPi = 3.14159265358979323846;
+constexpr double kDegToRad = kPi / 180.0;
 
-double DegToScreenRad(double deg) {
-    return (deg - 90.0) * kPi / 180.0;
-}
-
-void DrawArrow(wxGraphicsContext* gc, double x1, double y1, double x2, double y2,
-               const wxColour& colour, double width) {
-    gc->SetPen(wxPen(colour, static_cast<int>(width)));
-    gc->SetBrush(wxBrush(colour));
-
-    wxGraphicsPath line = gc->CreatePath();
-    line.MoveToPoint(x1, y1);
-    line.AddLineToPoint(x2, y2);
-    gc->StrokePath(line);
-
-    double angle = std::atan2(y2 - y1, x2 - x1);
-    double headLen = 8.5;
-    double headAngle = 0.45;
-
-    wxGraphicsPath head = gc->CreatePath();
-    head.MoveToPoint(x2, y2);
-    head.AddLineToPoint(x2 - headLen * std::cos(angle - headAngle),
-                        y2 - headLen * std::sin(angle - headAngle));
-    head.AddLineToPoint(x2 - headLen * std::cos(angle + headAngle),
-                        y2 - headLen * std::sin(angle + headAngle));
-    head.CloseSubpath();
-    gc->FillPath(head);
-}
+const wxColour kBgDark(15, 23, 42);
+const wxColour kRingCol(71, 85, 105);
+const wxColour kTickCol(148, 163, 184);
+const wxColour kShipCol(248, 250, 252);
+const wxColour kWindCol(56, 189, 248);     // Sky blue
+const wxColour kSwellCol(251, 191, 36);    // Amber
+const wxColour kCurrCol(52, 211, 153);     // Emerald
+const wxColour kPressCol(192, 132, 252);    // Soft violet
+const wxColour kTextLight(226, 232, 240);
+const wxColour kTextMuted(148, 163, 184);
 } // namespace
 
 CompassPanel::CompassPanel(wxWindow* parent)
-    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(340, 270)) {
-    SetMinSize(wxSize(320, 250));
+    : wxPanel(parent, wxID_ANY, wxDefaultPosition, wxSize(220, 220)) {
     SetBackgroundStyle(wxBG_STYLE_PAINT);
+    SetBackgroundColour(kBgDark);
     Bind(wxEVT_PAINT, &CompassPanel::OnPaint, this);
-}
-
-void CompassPanel::SetWeatherPoint(const WeatherPoint& pt, bool hasData) {
-    m_point = pt;
-    m_hasData = hasData;
-    Refresh();
+    Bind(wxEVT_SIZE, &CompassPanel::OnSize, this);
 }
 
 void CompassPanel::SetShipHeading(double headingDeg) {
-    m_headingDeg = std::fmod(headingDeg, 360.0);
-    if (m_headingDeg < 0.0) m_headingDeg += 360.0;
-    Refresh();
+    m_shipHeadingDeg = std::fmod(headingDeg, 360.0);
+    if (m_shipHeadingDeg < 0.0) m_shipHeadingDeg += 360.0;
+    Refresh(false);
+}
+
+void CompassPanel::SetWeatherPoint(const WeatherPoint& pt, bool valid) {
+    m_weather = pt;
+    m_hasWeather = valid;
+    Refresh(false);
+}
+
+void CompassPanel::OnSize(wxSizeEvent& event) {
+    Refresh(false);
+    event.Skip();
+}
+
+void CompassPanel::DrawVectorArrow(wxDC& dc, int cx, int cy, double radius,
+                                   double dirDeg, const wxColour& col,
+                                   int width, bool pointsToCenter) {
+    double rad = dirDeg * kDegToRad;
+    double ux = std::sin(rad);
+    double uy = -std::cos(rad);
+
+    int xOuter = cx + static_cast<int>(std::round(ux * radius));
+    int yOuter = cy + static_cast<int>(std::round(uy * radius));
+    int xInner = cx + static_cast<int>(std::round(ux * (radius * 0.30)));
+    int yInner = cy + static_cast<int>(std::round(uy * (radius * 0.30)));
+
+    int sx = pointsToCenter ? xOuter : xInner;
+    int sy = pointsToCenter ? yOuter : yInner;
+    int ex = pointsToCenter ? xInner : xOuter;
+    int ey = pointsToCenter ? yInner : yOuter;
+
+    dc.SetPen(wxPen(col, width));
+    dc.DrawLine(sx, sy, ex, ey);
+
+    double dx = static_cast<double>(ex - sx);
+    double dy = static_cast<double>(ey - sy);
+    double len = std::hypot(dx, dy);
+    if (len < 1.0) return;
+    dx /= len;
+    dy /= len;
+    double px = -dy;
+    double py = dx;
+
+    int headLen = std::max(6, static_cast<int>(radius * 0.12));
+    int headW = std::max(4, static_cast<int>(radius * 0.07));
+    wxPoint pts[3] = {
+        wxPoint(ex, ey),
+        wxPoint(ex - static_cast<int>(dx * headLen - px * headW),
+                ey - static_cast<int>(dy * headLen - py * headW)),
+        wxPoint(ex - static_cast<int>(dx * headLen + px * headW),
+                ey - static_cast<int>(dy * headLen + py * headW))
+    };
+    dc.SetBrush(wxBrush(col));
+    dc.DrawPolygon(3, pts);
 }
 
 void CompassPanel::OnPaint(wxPaintEvent& event) {
     wxAutoBufferedPaintDC dc(this);
-    std::unique_ptr<wxGraphicsContext> gc(wxGraphicsContext::Create(dc));
-    if (!gc) return;
-
     wxSize sz = GetClientSize();
-    double w = sz.GetWidth();
-    double h = sz.GetHeight();
+    int w = sz.GetWidth();
+    int h = sz.GetHeight();
 
-    // Dark marine background
-    gc->SetBrush(wxBrush(wxColour(15, 23, 42)));
-    gc->SetPen(*wxTRANSPARENT_PEN);
-    gc->DrawRectangle(0, 0, w, h);
+    dc.SetBackground(wxBrush(kBgDark));
+    dc.Clear();
 
-    double legendH = 42.0;
-    double cx = w * 0.5;
-    double cy = (h - legendH) * 0.5;
-    double radius = std::min(w, h - legendH) * 0.40;
+    bool compact = (w < 260 || h < 240);
+    int topPad = compact ? 30 : 20;
+    int bottomPad = compact ? 30 : 34;
 
-    // Compass ring
-    gc->SetPen(wxPen(wxColour(71, 85, 105), 2));
-    gc->SetBrush(*wxTRANSPARENT_BRUSH);
-    gc->DrawEllipse(cx - radius, cy - radius, radius * 2.0, radius * 2.0);
+    int cx = w / 2;
+    int cy = topPad + (h - topPad - bottomPad) / 2;
+    int minDim = std::min(w - 16, h - topPad - bottomPad);
+    int radius = std::max(22, minDim / 2 - 4);
 
-    // 30-degree ticks
+    // Outer compass ring
+    dc.SetPen(wxPen(kRingCol, 2));
+    dc.SetBrush(*wxTRANSPARENT_BRUSH);
+    dc.DrawCircle(cx, cy, radius);
+
+    // Degree ticks
     for (int deg = 0; deg < 360; deg += 30) {
-        double rad = DegToScreenRad(deg);
-        double inner = (deg % 90 == 0) ? radius - 8.0 : radius - 4.0;
-        gc->SetPen(wxPen(wxColour(148, 163, 184), (deg % 90 == 0) ? 2 : 1));
-        wxGraphicsPath tick = gc->CreatePath();
-        tick.MoveToPoint(cx + inner * std::cos(rad), cy + inner * std::sin(rad));
-        tick.AddLineToPoint(cx + radius * std::cos(rad), cy + radius * std::sin(rad));
-        gc->StrokePath(tick);
+        double rad = deg * kDegToRad;
+        double ux = std::sin(rad);
+        double uy = -std::cos(rad);
+        int r1 = radius - ((deg % 90 == 0) ? 7 : 4);
+        dc.SetPen(wxPen(kTickCol, (deg % 90 == 0) ? 2 : 1));
+        dc.DrawLine(cx + static_cast<int>(ux * r1), cy + static_cast<int>(uy * r1),
+                    cx + static_cast<int>(ux * radius), cy + static_cast<int>(uy * radius));
     }
 
-    // Cardinal labels (N / E / S / W)
-    wxFont cardFont(9, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_BOLD);
-    gc->SetFont(cardFont, wxColour(226, 232, 240));
-    const char* labels[4] = {"N", "E", "S", "W"};
-    for (int i = 0; i < 4; ++i) {
-        double rad = DegToScreenRad(i * 90.0);
-        double tw = 0, th = 0;
-        gc->GetTextExtent(labels[i], &tw, &th);
-        double lx = cx + (radius + 11.0) * std::cos(rad) - tw * 0.5;
-        double ly = cy + (radius + 11.0) * std::sin(rad) - th * 0.5;
-        gc->DrawText(labels[i], lx, ly);
+    // Cardinal labels (hidden if very small)
+    if (radius >= 36) {
+        dc.SetFont(wxFontInfo(compact ? 7 : 8).Bold());
+        dc.SetTextForeground(kTextMuted);
+        dc.DrawText("N", cx - 4, cy - radius - (compact ? 11 : 14));
+        dc.DrawText("S", cx - 4, cy + radius + 2);
+        dc.DrawText("E", cx + radius + 3, cy - 6);
+        dc.DrawText("W", cx - radius - (compact ? 11 : 13), cy - 6);
     }
 
-    // Ship silhouette rotated to heading
-    gc->PushState();
-    gc->Translate(cx, cy);
-    gc->Rotate(m_headingDeg * kPi / 180.0);
+    // Distinct expedition-vessel hull silhouette (pointed bow, parallel midbody, squared stern + centerline)
+    double hRad = m_shipHeadingDeg * kDegToRad;
+    double hx = std::sin(hRad);
+    double hy = -std::cos(hRad);
+    double px = -hy;
+    double py = hx;
 
-    wxGraphicsPath ship = gc->CreatePath();
-    ship.MoveToPoint(0.0, -22.0);     // Bow
-    ship.AddLineToPoint(8.0, -5.0);   // Stbd shoulder
-    ship.AddLineToPoint(7.0, 18.0);   // Stbd stern
-    ship.AddLineToPoint(-7.0, 18.0);  // Port stern
-    ship.AddLineToPoint(-8.0, -5.0);  // Port shoulder
-    ship.CloseSubpath();
+    auto toPt = [&](double along, double across) {
+        return wxPoint(
+            cx + static_cast<int>(std::round(hx * along + px * across)),
+            cy + static_cast<int>(std::round(hy * along + py * across))
+        );
+    };
 
-    gc->SetBrush(wxBrush(wxColour(203, 213, 225, 220)));
-    gc->SetPen(wxPen(wxColour(255, 255, 255), 1));
-    gc->DrawPath(ship);
+    double len = std::max(16.0, radius * 0.56);
+    double beam = std::max(7.0, radius * 0.22);
 
-    // Heading line ahead of bow
-    gc->SetPen(wxPen(wxColour(248, 113, 113, 180), 1, wxPENSTYLE_SHORT_DASH));
-    wxGraphicsPath hdgLine = gc->CreatePath();
-    hdgLine.MoveToPoint(0.0, -22.0);
-    hdgLine.AddLineToPoint(0.0, -radius + 6.0);
-    gc->StrokePath(hdgLine);
-    gc->PopState();
+    wxPoint hull[7] = {
+        toPt( len * 0.52,  0.0),          // Bow tip
+        toPt( len * 0.16,  beam * 0.44),  // Stbd bow shoulder
+        toPt(-len * 0.22,  beam * 0.50),  // Stbd midbody/beam
+        toPt(-len * 0.48,  beam * 0.36),  // Stbd stern quarter
+        toPt(-len * 0.48, -beam * 0.36),  // Port stern quarter
+        toPt(-len * 0.22, -beam * 0.50),  // Port midbody/beam
+        toPt( len * 0.16, -beam * 0.44)   // Port bow shoulder
+    };
+
+    dc.SetPen(wxPen(kShipCol, 1));
+    dc.SetBrush(wxBrush(kShipCol));
+    dc.DrawPolygon(7, hull);
+
+    // Centerline keel/heading line through the hull
+    dc.SetPen(wxPen(kBgDark, 1));
+    dc.DrawLine(toPt(-len * 0.42, 0.0), toPt(len * 0.45, 0.0));
+
+    if (!m_hasWeather) {
+        dc.SetFont(wxFontInfo(8).Bold());
+        dc.SetTextForeground(kShipCol);
+        dc.DrawText(wxString::Format("HDG %03.0f°", m_shipHeadingDeg), 6, 3);
+        dc.SetFont(wxFontInfo(8));
+        dc.SetTextForeground(kTextMuted);
+        dc.DrawText("No forecast", 6, h - 16);
+        return;
+    }
 
     // Environmental vectors
-    if (m_hasData) {
-        double rOuter = radius - 6.0;
-        double rInner = 27.0;
-
-        if (m_point.windSpeedKn > 0.1) {
-            double rad = DegToScreenRad(m_point.windDirFrom);
-            DrawArrow(gc.get(),
-                      cx + rOuter * std::cos(rad), cy + rOuter * std::sin(rad),
-                      cx + rInner * std::cos(rad), cy + rInner * std::sin(rad),
-                      wxColour(34, 211, 238), 3.0); // Cyan
-        }
-
-        if (m_point.windWaveHeightM > 0.05) {
-            double rad = DegToScreenRad(m_point.windWaveDirFrom);
-            DrawArrow(gc.get(),
-                      cx + (rOuter - 4.0) * std::cos(rad), cy + (rOuter - 4.0) * std::sin(rad),
-                      cx + (rInner + 4.0) * std::cos(rad), cy + (rInner + 4.0) * std::sin(rad),
-                      wxColour(251, 191, 36), 2.5); // Amber
-        }
-
-        if (m_point.swellHeightM > 0.05) {
-            double rad = DegToScreenRad(m_point.swellDirFrom);
-            DrawArrow(gc.get(),
-                      cx + (rOuter - 2.0) * std::cos(rad), cy + (rOuter - 2.0) * std::sin(rad),
-                      cx + (rInner + 2.0) * std::cos(rad), cy + (rInner + 2.0) * std::sin(rad),
-                      wxColour(96, 165, 250), 2.5); // Blue
-        }
-
-        if (m_point.currentSpeedKn > 0.02) {
-            double rad = DegToScreenRad(m_point.currentDirTo);
-            DrawArrow(gc.get(),
-                      cx + rInner * std::cos(rad), cy + rInner * std::sin(rad),
-                      cx + (rOuter - 6.0) * std::cos(rad), cy + (rOuter - 6.0) * std::sin(rad),
-                      wxColour(52, 211, 153), 2.5); // Emerald
-        }
+    DrawVectorArrow(dc, cx, cy, radius * 0.92, m_weather.windDirFrom, kWindCol, 2, true);
+    if (m_weather.swellHeightM > 0.05) {
+        DrawVectorArrow(dc, cx, cy, radius * 0.78, m_weather.swellDirFrom, kSwellCol, 2, true);
+    }
+    if (m_weather.currentSpeedKn > 0.05) {
+        DrawVectorArrow(dc, cx, cy, radius * 0.65, m_weather.currentDirTo, kCurrCol, 2, false);
     }
 
-    // 2-row inline legend with live readings
-    wxFont legFont(8, wxFONTFAMILY_SWISS, wxFONTSTYLE_NORMAL, wxFONTWEIGHT_NORMAL);
-    double row1Y = h - 36.0;
-    double row2Y = h - 18.0;
-    double col1X = 10.0;
-    double col2X = w * 0.52;
+    // Four clean readouts:
+    // Compact mode: 2 neat figures on top row, 2 neat figures on bottom row (no overlap)
+    // Full mode: 4 clear figures without crowding
+    dc.SetFont(wxFontInfo(compact ? 8 : 8).Bold());
 
-    wxString windTxt  = m_hasData
-        ? wxString::Format("■ Wind %.0fkn (G%.0f) %03.0f° %.0fhPa", m_point.windSpeedKn, m_point.windGustKn, m_point.windDirFrom, m_point.pressureHpa)
-        : "■ Wind --";
-    wxString waveTxt  = m_hasData
-        ? wxString::Format("■ Wave %.1fm %03.0f° %.0fs", m_point.windWaveHeightM, m_point.windWaveDirFrom, m_point.windWavePeriodS)
-        : "■ Wave --";
-    wxString swellTxt = m_hasData
-        ? wxString::Format("■ Swell %.1fm %03.0f° %.0fs", m_point.swellHeightM, m_point.swellDirFrom, m_point.swellPeriodS)
-        : "■ Swell --";
-    wxString currTxt  = m_hasData
-        ? wxString::Format("■ Curr %.2fkn -> %03.0f°", m_point.currentSpeedKn, m_point.currentDirTo)
-        : "■ Curr --";
+    wxString f1 = wxString::Format("W %.0fkt %03.0f°", m_weather.windSpeedKn, m_weather.windDirFrom);
+    wxString f2 = wxString::Format("S %.1fm @%.0fs", m_weather.swellHeightM, m_weather.swellPeriodS);
+    wxString f3 = wxString::Format("Wv %.1fm", m_weather.waveHeightM);
+    wxString f4 = wxString::Format("C %.1fkt", m_weather.currentSpeedKn);
 
-    gc->SetFont(legFont, wxColour(34, 211, 238));
-    gc->DrawText(windTxt, col1X, row1Y);
+    if (compact) {
+        // Top row: Wind (left) & Swell (right)
+        dc.SetTextForeground(kWindCol);
+        dc.DrawText(f1, 6, 3);
 
-    gc->SetFont(legFont, wxColour(251, 191, 36));
-    gc->DrawText(waveTxt, col2X, row1Y);
+        wxSize s2 = dc.GetTextExtent(f2);
+        dc.SetTextForeground(kSwellCol);
+        dc.DrawText(f2, std::max(w / 2 + 2, w - s2.GetWidth() - 6), 3);
 
-    gc->SetFont(legFont, wxColour(96, 165, 250));
-    gc->DrawText(swellTxt, col1X, row2Y);
+        // Bottom row: Wave (left) & Current (right)
+        dc.SetTextForeground(kPressCol);
+        dc.DrawText(f3, 6, h - 15);
 
-    gc->SetFont(legFont, wxColour(52, 211, 153));
-    gc->DrawText(currTxt, col2X, row2Y);
+        wxSize s4 = dc.GetTextExtent(f4);
+        dc.SetTextForeground(kCurrCol);
+        dc.DrawText(f4, std::max(w / 2 + 2, w - s4.GetWidth() - 6), h - 15);
+    } else {
+        dc.SetTextForeground(kShipCol);
+        dc.DrawText(wxString::Format("HDG %03.0f°", m_shipHeadingDeg), 6, 3);
+
+        dc.SetTextForeground(kWindCol);
+        dc.DrawText(wxString::Format("Wind: %.0f kt (G %.0f) %03.0f°",
+                                     m_weather.windSpeedKn, m_weather.windGustKn, m_weather.windDirFrom),
+                    6, h - 32);
+
+        dc.SetTextForeground(kSwellCol);
+        dc.DrawText(wxString::Format("Wave: %.1fm | Swell: %.1fm @ %.0fs | Cur: %.1fkt",
+                                     m_weather.waveHeightM, m_weather.swellHeightM,
+                                     m_weather.swellPeriodS, m_weather.currentSpeedKn),
+                    6, h - 17);
+    }
 }
