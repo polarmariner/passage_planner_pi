@@ -7,13 +7,17 @@ class CompassPanel : public wxPanel {
 public:
     explicit CompassPanel(wxWindow* parent);
 
-    void SetWeatherPoint(const WeatherPoint& pt, bool hasData);
     void SetShipHeading(double headingDeg);
+    void SetWeatherPoint(const WeatherPoint& pt, bool valid);
 
 private:
     void OnPaint(wxPaintEvent& event);
+    void OnSize(wxSizeEvent& event);
+    void DrawVectorArrow(wxDC& dc, int cx, int cy, double radius,
+                         double dirDeg, const wxColour& col,
+                         int width, bool pointsToCenter);
 
-    WeatherPoint m_point;
-    bool m_hasData = false;
-    double m_headingDeg = 0.0;
+    double m_shipHeadingDeg = 0.0;
+    WeatherPoint m_weather;
+    bool m_hasWeather = false;
 };
