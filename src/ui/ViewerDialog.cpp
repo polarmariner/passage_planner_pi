@@ -103,11 +103,12 @@ private:
 } // namespace
 
 ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, IceChartManager& iceManager)
-    : wxFrame(parent, wxID_ANY, "Passage Planner", wxDefaultPosition, wxSize(400, 520),
+    : wxFrame(parent, wxID_ANY, "Passage Planner", wxDefaultPosition, wxSize(400, 540),
               wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT),
       m_iceRegistry(iceRegistry),
       m_iceManager(iceManager) {
 
+    SetMinSize(wxSize(220, 240));
     Bind(wxEVT_CLOSE_WINDOW, &ViewerDialog::OnClose, this);
 
     m_rootPanel = new wxPanel(this);
@@ -167,8 +168,8 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
 
     auto* modelRow = new wxBoxSizer(wxHORIZONTAL);
     wxArrayString models;
-    models.Add("ECMWF IFS 9km (15-Day)");
-    models.Add("Best Match Coastal (15-Day)");
+    models.Add("ECMWF IFS 9km (Auto-Days)");
+    models.Add("Best Match Coastal (Auto-Days)");
     m_modelChoice = new wxChoice(m_topControlsPanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, models);
     m_modelChoice->SetSelection(0);
     modelRow->Add(m_modelChoice, 1, wxEXPAND | wxRIGHT, 6);
@@ -193,12 +194,13 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
 
     mainSizer->Add(timeHeaderRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
 
-    m_timeScrubber = new wxSlider(m_rootPanel, wxID_ANY, 0, 0, 359, wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
+    m_timeScrubber = new wxSlider(m_rootPanel, wxID_ANY, 0, 0, 167, wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
     m_timeScrubber->Bind(wxEVT_SLIDER, &ViewerDialog::OnScrubberChanged, this);
     mainSizer->Add(m_timeScrubber, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
 
-    // --- Always-Visible Ship-Vector Compass Panel ---
+    // --- Always-Visible Scaling Ship-Vector Compass Panel ---
     m_compass = new CompassPanel(m_rootPanel);
+    m_compass->SetMinSize(wxSize(160, 160));
     m_compass->SetShipHeading(m_hdgSpin->GetValue());
     mainSizer->Add(m_compass, 1, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 6);
 
@@ -234,6 +236,17 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
     iceRow->Add(m_masterIceBtn, 0);
 
     iceCtrlSizer->Add(iceRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
+
+    auto* opacityRow = new wxBoxSizer(wxHORIZONTAL);
+    opacityRow->Add(MakeLabel(m_iceControlsPanel, "Fill Opacity:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+    m_opacitySlider = new wxSlider(m_iceControlsPanel, wxID_ANY, m_iceManager.GetFillOpacity(), 0, 100,
+                                   wxDefaultPosition, wxDefaultSize, wxSL_HORIZONTAL);
+    m_opacitySlider->Bind(wxEVT_SLIDER, &ViewerDialog::OnOpacityChanged, this);
+    opacityRow->Add(m_opacitySlider, 1, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+    m_opacityLabel = MakeLabel(m_iceControlsPanel, wxString::Format("%d%%", m_iceManager.GetFillOpacity()), kFgMuted);
+    opacityRow->Add(m_opacityLabel, 0, wxALIGN_CENTER_VERTICAL);
+    iceCtrlSizer->Add(opacityRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxBOTTOM, 4);
 
     auto* layerRow = new wxBoxSizer(wxHORIZONTAL);
     m_iceLayerList = new wxCheckListBox(m_iceControlsPanel, wxID_ANY, wxDefaultPosition, wxSize(-1, 64));
@@ -286,7 +299,11 @@ void ViewerDialog::OnCompactToggle(wxCommandEvent& event) {
     m_iceControlsPanel->Show(!compact);
     m_compactBtn->SetLabel(compact ? "Expand" : "Compact");
     m_rootPanel->Layout();
-    Fit();
+    if (compact) {
+        SetSize(wxSize(260, 290));
+    } else {
+        Fit();
+    }
 }
 
 bool ViewerDialog::GetScrubMarker(double& outLat, double& outLon, double& outCourseDeg, int& outHour) const {
@@ -496,6 +513,13 @@ void ViewerDialog::OnMasterIceToggle(wxCommandEvent& event) {
     RequestRefresh(GetOCPNCanvasWindow());
 }
 
+void ViewerDialog::OnOpacityChanged(wxCommandEvent& event) {
+    int val = m_opacitySlider->GetValue();
+    m_opacityLabel->SetLabel(wxString::Format("%d%%", val));
+    m_iceManager.SetFillOpacity(val);
+    RequestRefresh(GetOCPNCanvasWindow());
+}
+
 void ViewerDialog::OnIceLayerToggled(wxCommandEvent& event) {
     int idx = event.GetInt();
     if (idx < 0 || idx >= static_cast<int>(m_layerIds.size())) return;
@@ -518,20 +542,23 @@ void ViewerDialog::OnFetchWeather(wxCommandEvent& event) { TriggerFetch(); }
 void ViewerDialog::TriggerFetch() {
     bool useBestMatch = (m_modelChoice->GetSelection() == 1);
 
-    // Batch route weather mode (up to 30 points along track in 1 single API call)
     if (m_activeRouteWpts.size() >= 2) {
         auto wpts = m_activeRouteWpts;
         int sog = m_speedSpin->GetValue();
-        m_fetchBtn->Disable();
-        m_statusText->SetLabel("Batch-fetching 15-day weather along route...");
 
-        std::thread([this, wpts = std::move(wpts), sog, useBestMatch]() {
-            double totalNm = 0.0;
-            for (size_t i = 0; i + 1 < wpts.size(); ++i) {
-                totalNm += DistanceNm(wpts[i].lat, wpts[i].lon, wpts[i + 1].lat, wpts[i + 1].lon);
-            }
-            double maxCoveredNm = std::min(totalNm, 360.0 * static_cast<double>(sog));
-            // Sample roughly every 40 NM, capped at 30 points in a single batch HTTP call
+        double totalNm = 0.0;
+        for (size_t i = 0; i + 1 < wpts.size(); ++i) {
+            totalNm += DistanceNm(wpts[i].lat, wpts[i].lon, wpts[i + 1].lat, wpts[i + 1].lon);
+        }
+        // Smart forecast window: transit days + 1-day buffer, clamped to [3, 15] days
+        int transitDays = static_cast<int>(std::ceil(totalNm / (static_cast<double>(sog) * 24.0))) + 1;
+        int forecastDays = std::clamp(transitDays, 3, 15);
+
+        m_fetchBtn->Disable();
+        m_statusText->SetLabel(wxString::Format("Batch-fetching %d-day weather along route...", forecastDays));
+
+        std::thread([this, wpts = std::move(wpts), sog, totalNm, forecastDays, useBestMatch]() {
+            double maxCoveredNm = std::min(totalNm, static_cast<double>(forecastDays) * 24.0 * static_cast<double>(sog));
             int numSamples = std::clamp(static_cast<int>(std::ceil(maxCoveredNm / 40.0)) + 1, 2, 30);
 
             std::vector<std::pair<double, double>> coords;
@@ -552,7 +579,7 @@ void ViewerDialog::TriggerFetch() {
 
             std::vector<PointForecast> forecasts;
             std::string err;
-            bool ok = OpenMeteoClient::FetchBatchForecasts(coords, useBestMatch, forecasts, err, 15);
+            bool ok = OpenMeteoClient::FetchBatchForecasts(coords, useBestMatch, forecasts, err, forecastDays);
 
             std::vector<RouteForecastSample> samples;
             if (ok) {
@@ -561,7 +588,7 @@ void ViewerDialog::TriggerFetch() {
                 }
             }
 
-            CallAfter([this, ok, samples = std::move(samples), err = std::move(err)]() mutable {
+            CallAfter([this, ok, forecastDays, samples = std::move(samples), err = std::move(err)]() mutable {
                 m_fetchBtn->Enable();
                 if (!ok || samples.empty()) {
                     m_statusText->SetLabel("Route fetch error: " + err);
@@ -574,8 +601,9 @@ void ViewerDialog::TriggerFetch() {
                 int maxIdx = static_cast<int>(m_forecast.hourly.size()) - 1;
                 if (maxIdx > 0) m_timeScrubber->SetRange(0, maxIdx);
                 UpdateWeatherDisplay(m_timeScrubber->GetValue());
-                m_statusText->SetLabel(wxString::Format("Route (%zu pts, 15d) | Fetched: %s | Run: %s",
+                m_statusText->SetLabel(wxString::Format("Route (%zu pts, %dd) | Fetched: %s | Run: %s",
                                                         m_routeSamples.size(),
+                                                        forecastDays,
                                                         m_forecast.fetchedAtUtc,
                                                         m_forecast.modelRunUtc));
             });
@@ -583,7 +611,7 @@ void ViewerDialog::TriggerFetch() {
         return;
     }
 
-    // Single-point 15-day weather mode
+    // Single-point mode defaults to 7 days
     double lat = 0.0, lon = 0.0;
     if (!m_latInput->GetValue().ToDouble(&lat) || !m_lonInput->GetValue().ToDouble(&lon)) {
         m_statusText->SetLabel("Invalid Lat/Lon values.");
@@ -592,12 +620,12 @@ void ViewerDialog::TriggerFetch() {
 
     m_routeSamples.clear();
     m_fetchBtn->Disable();
-    m_statusText->SetLabel("Fetching 15-day ECMWF + Marine...");
+    m_statusText->SetLabel("Fetching 7-day ECMWF + Marine...");
 
     std::thread([this, lat, lon, useBestMatch]() {
         PointForecast result;
         std::string err;
-        bool ok = OpenMeteoClient::FetchPointForecast(lat, lon, useBestMatch, result, err, 15);
+        bool ok = OpenMeteoClient::FetchPointForecast(lat, lon, useBestMatch, result, err, 7);
 
         CallAfter([this, ok, result = std::move(result), err = std::move(err)]() {
             m_fetchBtn->Enable();
@@ -612,7 +640,7 @@ void ViewerDialog::TriggerFetch() {
                 m_timeScrubber->SetRange(0, maxIdx);
             }
             UpdateWeatherDisplay(m_timeScrubber->GetValue());
-            m_statusText->SetLabel(wxString::Format("15d Fetched: %s | Run: %s",
+            m_statusText->SetLabel(wxString::Format("7d Fetched: %s | Run: %s",
                                                     m_forecast.fetchedAtUtc, m_forecast.modelRunUtc));
         });
     }).detach();

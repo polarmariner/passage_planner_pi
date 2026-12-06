@@ -213,35 +213,36 @@ bool ApplyWmoColor(IceFeature& feat, const DbfRecordAttr& attr) {
     }
 
     if (ct == "92" || ic.find("fast") != std::string::npos || ic == "fa") {
-        feat.r = 156; feat.g = 163; feat.b = 175; feat.a = 115;
+        feat.r = 156; feat.g = 163; feat.b = 175; feat.a = 255;
         return true;
     }
     if (ct == "90" || ct == "91" || ic.find("pack") != std::string::npos || ic.find("very close") != std::string::npos) {
-        feat.r = 239; feat.g = 68; feat.b = 68; feat.a = 90;
+        feat.r = 239; feat.g = 68; feat.b = 68; feat.a = 255;
         return true;
     }
     if (ct == "70" || ct == "78" || ct == "79" || ct == "80" || ct == "81" || ct == "89" ||
         ic.find("close drift") != std::string::npos) {
-        feat.r = 249; feat.g = 115; feat.b = 22; feat.a = 85;
+        feat.r = 249; feat.g = 115; feat.b = 22; feat.a = 255;
         return true;
     }
     if (ct == "40" || ct == "46" || ct == "50" || ct == "56" || ct == "60" || ct == "67" ||
         ic.find("miz") != std::string::npos || ic.find("marginal") != std::string::npos ||
         ic.find("open drift") != std::string::npos) {
-        feat.r = 250; feat.g = 204; feat.b = 21; feat.a = 80;
+        feat.r = 250; feat.g = 204; feat.b = 21; feat.a = 255;
         return true;
     }
     if (ct == "10" || ct == "13" || ct == "20" || ct == "23" || ct == "30" || ct == "34" ||
         ic.find("very open") != std::string::npos) {
-        feat.r = 34; feat.g = 197; feat.b = 94; feat.a = 75;
+        feat.r = 34; feat.g = 197; feat.b = 94; feat.a = 255;
         return true;
     }
     if (ct == "01" || ct == "02" || ic.find("open water") != std::string::npos) {
-        feat.r = 56; feat.g = 189; feat.b = 248; feat.a = 55;
+        feat.r = 56; feat.g = 189; feat.b = 248; feat.a = 180;
         return true;
     }
 
-    feat.r = 34; feat.g = 211; feat.b = 238; feat.a = 85;
+    // Unlabelled / ice-edge boundary: crisp white-silver outline with NO fill (a = 0)
+    feat.r = 226; feat.g = 232; feat.b = 240; feat.a = 0;
     return true;
 }
 
@@ -689,13 +690,27 @@ bool IceChartManager::IsOverlayVisible() const {
     return m_overlayVisible;
 }
 
+void IceChartManager::SetFillOpacity(int percent) {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    m_fillOpacityPercent = std::clamp(percent, 0, 100);
+}
+
+int IceChartManager::GetFillOpacity() const {
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_fillOpacityPercent;
+}
+
 std::vector<IceFeature> IceChartManager::GetFeatures() const {
     std::lock_guard<std::mutex> lock(m_mutex);
     std::vector<IceFeature> out;
     if (!m_overlayVisible) return out;
+    double scale = static_cast<double>(m_fillOpacityPercent) / 100.0;
     for (const auto& l : m_layers) {
         if (!l.visible) continue;
-        out.insert(out.end(), l.features.begin(), l.features.end());
+        for (auto feat : l.features) {
+            feat.a = static_cast<unsigned char>(std::clamp(std::round(feat.a * scale), 0.0, 255.0));
+            out.push_back(std::move(feat));
+        }
     }
     return out;
 }

@@ -23,9 +23,11 @@ public:
     void SetLayerVisible(const std::string& id, bool visible);
     void RemoveLayer(const std::string& id);
 
-    // Master overlay toggle (hides/shows all layers at once)
+    // Master overlay toggle & fill opacity (0-100%)
     void SetOverlayVisible(bool visible);
     bool IsOverlayVisible() const;
+    void SetFillOpacity(int percent);
+    int GetFillOpacity() const;
 
     // Thread-safe copy of all currently visible features for OpenCPN rendering
     std::vector<IceFeature> GetFeatures() const;
@@ -44,4 +46,5 @@ private:
     mutable std::mutex m_mutex;
     std::vector<IceChartLayer> m_layers;
     bool m_overlayVisible = true;
+    int m_fillOpacityPercent = 35;
 };

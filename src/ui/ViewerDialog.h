@@ -48,6 +48,7 @@ private:
     void OnScrubberChanged(wxCommandEvent& event);
     void OnHeadingChanged(wxSpinEvent& event);
     void OnMasterIceToggle(wxCommandEvent& event);
+    void OnOpacityChanged(wxCommandEvent& event);
     void OnIceLayerToggled(wxCommandEvent& event);
     void OnRemoveIceLayer(wxCommandEvent& event);
     void OnFetchWeather(wxCommandEvent& event);
@@ -95,6 +96,8 @@ private:
     wxChoice* m_iceChoice = nullptr;
     wxButton* m_dlIceBtn = nullptr;
     wxToggleButton* m_masterIceBtn = nullptr;
+    wxSlider* m_opacitySlider = nullptr;
+    wxStaticText* m_opacityLabel = nullptr;
     wxCheckListBox* m_iceLayerList = nullptr;
     wxStaticText* m_statusText = nullptr;
 };
