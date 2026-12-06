@@ -1,4 +1,6 @@
 #include "OpenMeteoClient.h"
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <cstdlib>
 #include <ctime>
@@ -93,8 +95,6 @@ std::vector<double> ParseDoubleArray(const std::string& json, const std::string&
     return result;
 }
 
-// Splits a top-level JSON array "[{...}, {...}]" into individual object strings.
-// If the input is a single object "{...}", returns a 1-element vector.
 std::vector<std::string> SplitJsonObjects(const std::string& json) {
     std::vector<std::string> out;
     size_t i = 0;
@@ -387,6 +387,45 @@ bool OpenMeteoClient::FetchBatchForecasts(const std::vector<std::pair<double, do
         return false;
     }
     return true;
+}
+
+bool OpenMeteoClient::FetchGridForecasts(double minLat, double maxLat, double minLon, double maxLon,
+                                         int gridN, bool useBestMatch,
+                                         std::vector<WeatherGridPoint>& outGrid,
+                                         std::string& outError,
+                                         int forecastDays) {
+    gridN = std::clamp(gridN, 2, 7);
+    minLat = std::clamp(minLat, -85.0, 85.0);
+    maxLat = std::clamp(maxLat, -85.0, 85.0);
+    if (maxLat <= minLat) {
+        outError = "Invalid latitude bounds for grid.";
+        return false;
+    }
+
+    std::vector<std::pair<double, double>> coords;
+    coords.reserve(static_cast<size_t>(gridN) * static_cast<size_t>(gridN));
+
+    for (int r = 0; r < gridN; ++r) {
+        double lat = minLat + (maxLat - minLat) * (static_cast<double>(r) + 0.5) / static_cast<double>(gridN);
+        for (int c = 0; c < gridN; ++c) {
+            double lon = minLon + (maxLon - minLon) * (static_cast<double>(c) + 0.5) / static_cast<double>(gridN);
+            while (lon > 180.0) lon -= 360.0;
+            while (lon < -180.0) lon += 360.0;
+            coords.push_back({lat, lon});
+        }
+    }
+
+    std::vector<PointForecast> forecasts;
+    if (!FetchBatchForecasts(coords, useBestMatch, forecasts, outError, forecastDays)) {
+        return false;
+    }
+
+    outGrid.clear();
+    outGrid.reserve(forecasts.size());
+    for (size_t i = 0; i < forecasts.size() && i < coords.size(); ++i) {
+        outGrid.push_back({coords[i].first, coords[i].second, std::move(forecasts[i])});
+    }
+    return !outGrid.empty();
 }
 
 bool OpenMeteoClient::SaveForecastCache(const PointForecast& forecast) {

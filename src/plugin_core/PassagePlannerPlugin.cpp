@@ -101,7 +101,6 @@ void DrawScrubMarkerGL(const wxPoint& p, double courseDeg) {
     const float rOuter = 10.0f;
     const float rInner = 6.0f;
 
-    // Outer dark halo
     glColor4ub(15, 23, 42, 220);
     glBegin(GL_TRIANGLE_FAN);
     glVertex2f(static_cast<float>(p.x), static_cast<float>(p.y));
@@ -112,7 +111,6 @@ void DrawScrubMarkerGL(const wxPoint& p, double courseDeg) {
     }
     glEnd();
 
-    // Inner bright cyan dot
     glColor4ub(34, 211, 238, 255);
     glBegin(GL_TRIANGLE_FAN);
     glVertex2f(static_cast<float>(p.x), static_cast<float>(p.y));
@@ -123,7 +121,6 @@ void DrawScrubMarkerGL(const wxPoint& p, double courseDeg) {
     }
     glEnd();
 
-    // Heading vector pointer
     double rad = courseDeg * kDegToRad;
     float dx = static_cast<float>(std::sin(rad));
     float dy = static_cast<float>(-std::cos(rad));
@@ -132,6 +129,57 @@ void DrawScrubMarkerGL(const wxPoint& p, double courseDeg) {
     glBegin(GL_LINES);
     glVertex2f(static_cast<float>(p.x), static_cast<float>(p.y));
     glVertex2f(static_cast<float>(p.x) + dx * 22.0f, static_cast<float>(p.y) + dy * 22.0f);
+    glEnd();
+}
+
+void GetOverlayColor(WeatherOverlayMode mode, double val, unsigned char& r, unsigned char& g, unsigned char& b) {
+    // 4-tier marine scale: Blue/Cyan (calm) -> Green (moderate) -> Yellow/Orange (fresh/strong) -> Red (gale/heavy)
+    double t1 = 10.0, t2 = 20.0, t3 = 30.0; // Wind knots
+    if (mode == WeatherOverlayMode::Swell) {
+        t1 = 1.5; t2 = 3.0; t3 = 5.0; // Metres
+    } else if (mode == WeatherOverlayMode::Current) {
+        t1 = 0.5; t2 = 1.5; t3 = 2.5; // Knots
+    }
+
+    if (val < t1) {
+        r = 56; g = 189; b = 248;  // Sky blue
+    } else if (val < t2) {
+        r = 34; g = 197; b = 94;   // Green
+    } else if (val < t3) {
+        r = 250; g = 204; b = 21;  // Amber/Yellow
+    } else {
+        r = 239; g = 68; b = 68;   // Red
+    }
+}
+
+void DrawWeatherArrowGL(const wxPoint& p, double dirToDeg, double lenPx,
+                        unsigned char r, unsigned char g, unsigned char b) {
+    double rad = dirToDeg * kDegToRad;
+    float dx = static_cast<float>(std::sin(rad));
+    float dy = static_cast<float>(-std::cos(rad));
+    float px = -dy;
+    float py = dx;
+
+    float halfLen = static_cast<float>(lenPx * 0.5);
+    float sx = static_cast<float>(p.x) - dx * halfLen;
+    float sy = static_cast<float>(p.y) - dy * halfLen;
+    float ex = static_cast<float>(p.x) + dx * halfLen;
+    float ey = static_cast<float>(p.y) + dy * halfLen;
+
+    glLineWidth(2.2f);
+    glColor4ub(r, g, b, 235);
+    glBegin(GL_LINES);
+    glVertex2f(sx, sy);
+    glVertex2f(ex, ey);
+    glEnd();
+
+    // Arrowhead
+    float headLen = 7.0f;
+    float headW = 4.5f;
+    glBegin(GL_TRIANGLES);
+    glVertex2f(ex, ey);
+    glVertex2f(ex - dx * headLen + px * headW, ey - dy * headLen + py * headW);
+    glVertex2f(ex - dx * headLen - px * headW, ey - dy * headLen - py * headW);
     glEnd();
 }
 
@@ -244,6 +292,10 @@ void PassagePlannerPlugin::OnContextMenuItemCallback(int id) {
 
 bool PassagePlannerPlugin::RenderOverlay(wxDC& dc, PlugIn_ViewPort* vp) {
     if (!vp) return false;
+    if (m_viewerDialog) {
+        m_viewerDialog->SetViewportBounds(vp->lat_min, vp->lat_max, vp->lon_min, vp->lon_max);
+    }
+
     bool drewAnything = false;
 
     if (m_iceManager.IsOverlayVisible()) {
@@ -289,17 +341,31 @@ bool PassagePlannerPlugin::RenderOverlay(wxDC& dc, PlugIn_ViewPort* vp) {
 
 bool PassagePlannerPlugin::RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPort* vp) {
     if (!vp) return false;
+    if (m_viewerDialog) {
+        m_viewerDialog->SetViewportBounds(vp->lat_min, vp->lat_max, vp->lon_min, vp->lon_max);
+    }
 
     auto features = m_iceManager.IsOverlayVisible() ? m_iceManager.GetFeatures() : std::vector<IceFeature>{};
 
     bool hasMarker = false;
     double mLat = 0.0, mLon = 0.0, mCourse = 0.0;
     int mHour = 0;
-    if (m_viewerDialog && m_viewerDialog->IsShown()) {
-        hasMarker = m_viewerDialog->GetScrubMarker(mLat, mLon, mCourse, mHour);
+    WeatherOverlayMode wMode = WeatherOverlayMode::Off;
+    bool heatTint = false;
+    int hourIdx = 0;
+
+    if (m_viewerDialog) {
+        wMode = m_viewerDialog->GetOverlayMode();
+        heatTint = m_viewerDialog->IsHeatTintEnabled();
+        hourIdx = m_viewerDialog->GetCurrentHourIndex();
+        if (m_viewerDialog->IsShown()) {
+            hasMarker = m_viewerDialog->GetScrubMarker(mLat, mLon, mCourse, mHour);
+        }
     }
 
-    if (features.empty() && !hasMarker) return false;
+    bool hasWeatherGrid = (wMode != WeatherOverlayMode::Off && m_viewerDialog && !m_viewerDialog->GetWeatherGrid().empty());
+
+    if (features.empty() && !hasMarker && !hasWeatherGrid) return false;
 
     glPushAttrib(GL_ENABLE_BIT | GL_COLOR_BUFFER_BIT | GL_LINE_BIT);
     glDisable(GL_TEXTURE_2D);
@@ -308,6 +374,7 @@ bool PassagePlannerPlugin::RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPor
     glEnable(GL_LINE_SMOOTH);
     glLineWidth(2.0f);
 
+    // 1. Ice Chart Vectors & WMO Fills
     for (const auto& feat : features) {
         if (feat.points.size() < 2) continue;
 
@@ -319,7 +386,7 @@ bool PassagePlannerPlugin::RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPor
             pts.push_back(p);
         }
 
-        if (feat.isPolygon && pts.size() >= 3) {
+        if (feat.isPolygon && pts.size() >= 3 && feat.a > 0) {
             glColor4ub(feat.r, feat.g, feat.b, feat.a);
             DrawFilledPolygonGL(pts);
         }
@@ -332,6 +399,50 @@ bool PassagePlannerPlugin::RenderGLOverlay(wxGLContext* pcontext, PlugIn_ViewPor
         glEnd();
     }
 
+    // 2. Weather Grid Overlay (Wind / Swell / Current + Optional Heat Tint)
+    if (hasWeatherGrid) {
+        const auto& grid = m_viewerDialog->GetWeatherGrid();
+        for (const auto& gp : grid) {
+            if (gp.forecast.hourly.empty()) continue;
+            int idx = std::clamp(hourIdx, 0, static_cast<int>(gp.forecast.hourly.size()) - 1);
+            const auto& pt = gp.forecast.hourly[idx];
+
+            double val = 0.0;
+            double dirTo = 0.0;
+            if (wMode == WeatherOverlayMode::Wind) {
+                val = pt.windSpeedKn;
+                dirTo = pt.windDirFrom + 180.0;
+            } else if (wMode == WeatherOverlayMode::Swell) {
+                val = pt.swellHeightM;
+                dirTo = pt.swellDirFrom + 180.0;
+            } else if (wMode == WeatherOverlayMode::Current) {
+                val = pt.currentSpeedKn;
+                dirTo = pt.currentDirTo;
+            }
+
+            wxPoint p;
+            GetCanvasPixLL(vp, &p, gp.lat, gp.lon);
+
+            unsigned char r = 56, g = 189, b = 248;
+            GetOverlayColor(wMode, val, r, g, b);
+
+            if (heatTint) {
+                glColor4ub(r, g, b, 42);
+                glBegin(GL_TRIANGLE_FAN);
+                glVertex2f(static_cast<float>(p.x), static_cast<float>(p.y));
+                for (int i = 0; i <= 20; ++i) {
+                    double a = (2.0 * kPi * i) / 20.0;
+                    glVertex2f(static_cast<float>(p.x + 36.0 * std::cos(a)),
+                               static_cast<float>(p.y + 36.0 * std::sin(a)));
+                }
+                glEnd();
+            }
+
+            DrawWeatherArrowGL(p, dirTo, 26.0, r, g, b);
+        }
+    }
+
+    // 3. Route Scrub Marker
     if (hasMarker) {
         wxPoint p;
         GetCanvasPixLL(vp, &p, mLat, mLon);

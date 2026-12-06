@@ -5,6 +5,12 @@
 #include <utility>
 #include <vector>
 
+struct WeatherGridPoint {
+    double lat = 0.0;
+    double lon = 0.0;
+    PointForecast forecast;
+};
+
 class OpenMeteoClient {
 public:
     static std::string BuildEcmwfUrl(double lat, double lon, int forecastDays = 15);
@@ -21,6 +27,13 @@ public:
                                     std::vector<PointForecast>& outForecasts,
                                     std::string& outError,
                                     int forecastDays = 15);
+
+    // Fetches a gridN x gridN weather grid over a bounding box in a single batch call.
+    static bool FetchGridForecasts(double minLat, double maxLat, double minLon, double maxLon,
+                                   int gridN, bool useBestMatch,
+                                   std::vector<WeatherGridPoint>& outGrid,
+                                   std::string& outError,
+                                   int forecastDays = 7);
 
     static bool SaveForecastCache(const PointForecast& forecast);
     static bool LoadForecastCache(PointForecast& outForecast);

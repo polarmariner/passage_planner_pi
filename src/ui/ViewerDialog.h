@@ -8,8 +8,16 @@
 #include <vector>
 #include "ice_charts/IceProviderRegistry.h"
 #include "ice_charts/IceChartManager.h"
+#include "weather_client/OpenMeteoClient.h"
 #include "weather_client/WeatherTypes.h"
 #include "ui/CompassPanel.h"
+
+enum class WeatherOverlayMode {
+    Off = 0,
+    Wind,
+    Swell,
+    Current
+};
 
 struct RouteWaypoint {
     double lat = 0.0;
@@ -30,8 +38,15 @@ public:
     void SetTargetPosition(double lat, double lon, bool autoFetch = false);
     void UpdateOwnShip(double lat, double lon, double headingDeg);
     void HandleDroppedFile(const wxString& path);
+    void SetViewportBounds(double minLat, double maxLat, double minLon, double maxLon);
 
     bool GetScrubMarker(double& outLat, double& outLon, double& outCourseDeg, int& outHour) const;
+
+    // Weather chart overlay accessors
+    WeatherOverlayMode GetOverlayMode() const { return m_overlayMode; }
+    bool IsHeatTintEnabled() const { return m_heatCheck && m_heatCheck->GetValue(); }
+    int GetCurrentHourIndex() const { return m_timeScrubber ? m_timeScrubber->GetValue() : 0; }
+    const std::vector<WeatherGridPoint>& GetWeatherGrid() const { return m_weatherGrid; }
 
 private:
     void RefreshRouteList();
@@ -47,6 +62,10 @@ private:
     void OnSpeedChanged(wxSpinEvent& event);
     void OnScrubberChanged(wxCommandEvent& event);
     void OnHeadingChanged(wxSpinEvent& event);
+    void OnOverlayModeChanged(wxCommandEvent& event);
+    void OnHeatTintToggled(wxCommandEvent& event);
+    void OnFetchGrid(wxCommandEvent& event);
+    void TriggerGridFetch();
     void OnMasterIceToggle(wxCommandEvent& event);
     void OnOpacityChanged(wxCommandEvent& event);
     void OnIceLayerToggled(wxCommandEvent& event);
@@ -61,10 +80,18 @@ private:
     IceChartManager& m_iceManager;
     PointForecast m_forecast;
     std::vector<RouteForecastSample> m_routeSamples;
+    std::vector<WeatherGridPoint> m_weatherGrid;
 
     std::vector<wxString> m_routeGuids;
     std::vector<RouteWaypoint> m_activeRouteWpts;
     std::vector<std::string> m_layerIds;
+
+    // Viewport bounds from OpenCPN canvas
+    bool m_hasVpBounds = false;
+    double m_vpMinLat = -65.0;
+    double m_vpMaxLat = -55.0;
+    double m_vpMinLon = -70.0;
+    double m_vpMaxLon = -55.0;
 
     // Scrubbing marker state for OpenCPN chart overlay
     bool m_hasScrubMarker = false;
@@ -72,6 +99,8 @@ private:
     double m_markerLon = 0.0;
     double m_markerCourse = 0.0;
     int m_markerHour = 0;
+
+    WeatherOverlayMode m_overlayMode = WeatherOverlayMode::Off;
 
     wxPanel* m_rootPanel = nullptr;
     wxPanel* m_topControlsPanel = nullptr;
@@ -88,6 +117,9 @@ private:
 
     wxChoice* m_modelChoice = nullptr;
     wxButton* m_fetchBtn = nullptr;
+    wxChoice* m_overlayChoice = nullptr;
+    wxCheckBox* m_heatCheck = nullptr;
+    wxButton* m_gridBtn = nullptr;
     wxSlider* m_timeScrubber = nullptr;
     wxStaticText* m_timeLabel = nullptr;
 

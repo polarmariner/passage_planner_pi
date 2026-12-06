@@ -1,6 +1,5 @@
 #include "ViewerDialog.h"
 #include "ocpn_plugin.h"
-#include "weather_client/OpenMeteoClient.h"
 #include <wx/dnd.h>
 #include <wx/utils.h>
 #include <algorithm>
@@ -103,12 +102,11 @@ private:
 } // namespace
 
 ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, IceChartManager& iceManager)
-    : wxFrame(parent, wxID_ANY, "Passage Planner", wxDefaultPosition, wxSize(380, 500),
+    : wxFrame(parent, wxID_ANY, "Passage Planner", wxDefaultPosition, wxSize(380, 530),
               wxDEFAULT_FRAME_STYLE | wxFRAME_FLOAT_ON_PARENT),
       m_iceRegistry(iceRegistry),
       m_iceManager(iceManager) {
 
-    // Allow shrinking down small while still allowing free expansion
     SetMinSize(wxSize(130, 145));
     Bind(wxEVT_CLOSE_WINDOW, &ViewerDialog::OnClose, this);
 
@@ -120,7 +118,7 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
 
     auto* mainSizer = new wxBoxSizer(wxVERTICAL);
 
-    // --- Collapsible Top Controls (Position, Route, Model) ---
+    // --- Collapsible Top Controls (Position, Route, Model, Chart Overlay) ---
     m_topControlsPanel = new wxPanel(m_rootPanel);
     m_topControlsPanel->SetBackgroundColour(kBgDark);
     auto* topCtrlSizer = new wxBoxSizer(wxVERTICAL);
@@ -179,7 +177,34 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
     m_fetchBtn = new wxButton(m_topControlsPanel, wxID_ANY, "Fetch Weather");
     m_fetchBtn->Bind(wxEVT_BUTTON, &ViewerDialog::OnFetchWeather, this);
     modelRow->Add(m_fetchBtn, 0);
-    topCtrlSizer->Add(modelRow, 0, wxEXPAND | wxALL, 6);
+    topCtrlSizer->Add(modelRow, 0, wxEXPAND | wxLEFT | wxRIGHT | wxTOP, 6);
+
+    auto* overlayRow = new wxBoxSizer(wxHORIZONTAL);
+    overlayRow->Add(MakeLabel(m_topControlsPanel, "Chart:"), 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 4);
+
+    wxArrayString overlays;
+    overlays.Add("Overlay: Off");
+    overlays.Add("Wind Arrows");
+    overlays.Add("Swell Arrows");
+    overlays.Add("Current Arrows");
+    m_overlayChoice = new wxChoice(m_topControlsPanel, wxID_ANY, wxDefaultPosition, wxDefaultSize, overlays);
+    m_overlayChoice->SetSelection(0);
+    m_overlayChoice->Bind(wxEVT_CHOICE, &ViewerDialog::OnOverlayModeChanged, this);
+    overlayRow->Add(m_overlayChoice, 1, wxEXPAND | wxRIGHT, 6);
+
+    m_heatCheck = new wxCheckBox(m_topControlsPanel, wxID_ANY, "Heat");
+    m_heatCheck->SetForegroundColour(kFgLight);
+    m_heatCheck->SetValue(true);
+    m_heatCheck->SetToolTip("Show subtle intensity tint behind weather arrows");
+    m_heatCheck->Bind(wxEVT_CHECKBOX, &ViewerDialog::OnHeatTintToggled, this);
+    overlayRow->Add(m_heatCheck, 0, wxALIGN_CENTER_VERTICAL | wxRIGHT, 6);
+
+    m_gridBtn = new wxButton(m_topControlsPanel, wxID_ANY, "Grid", wxDefaultPosition, wxSize(46, -1));
+    m_gridBtn->SetToolTip("Refresh weather grid for current OpenCPN chart view");
+    m_gridBtn->Bind(wxEVT_BUTTON, &ViewerDialog::OnFetchGrid, this);
+    overlayRow->Add(m_gridBtn, 0);
+
+    topCtrlSizer->Add(overlayRow, 0, wxEXPAND | wxALL, 6);
 
     m_topControlsPanel->SetSizer(topCtrlSizer);
     mainSizer->Add(m_topControlsPanel, 0, wxEXPAND);
@@ -278,7 +303,7 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
     auto* frameSizer = new wxBoxSizer(wxVERTICAL);
     frameSizer->Add(m_rootPanel, 1, wxEXPAND);
     SetSizer(frameSizer);
-    SetClientSize(wxSize(380, 480));
+    SetClientSize(wxSize(380, 510));
 
     RefreshRouteList();
     RefreshIceLayerList();
@@ -292,6 +317,14 @@ ViewerDialog::ViewerDialog(wxWindow* parent, IceProviderRegistry& iceRegistry, I
         m_statusText->SetLabel(wxString::Format("Cached: %s | Run: %s",
                                                 m_forecast.fetchedAtUtc, m_forecast.modelRunUtc));
     }
+}
+
+void ViewerDialog::SetViewportBounds(double minLat, double maxLat, double minLon, double maxLon) {
+    m_hasVpBounds = true;
+    m_vpMinLat = minLat;
+    m_vpMaxLat = maxLat;
+    m_vpMinLon = minLon;
+    m_vpMaxLon = maxLon;
 }
 
 void ViewerDialog::OnClose(wxCloseEvent& event) {
@@ -309,8 +342,66 @@ void ViewerDialog::OnCompactToggle(wxCommandEvent& event) {
     if (compact) {
         SetClientSize(wxSize(165, 175));
     } else {
-        SetClientSize(wxSize(380, 480));
+        SetClientSize(wxSize(380, 510));
     }
+}
+
+void ViewerDialog::OnOverlayModeChanged(wxCommandEvent& event) {
+    int sel = m_overlayChoice->GetSelection();
+    m_overlayMode = static_cast<WeatherOverlayMode>(std::clamp(sel, 0, 3));
+    if (m_overlayMode != WeatherOverlayMode::Off && m_weatherGrid.empty()) {
+        TriggerGridFetch();
+    } else {
+        RequestRefresh(GetOCPNCanvasWindow());
+    }
+}
+
+void ViewerDialog::OnHeatTintToggled(wxCommandEvent& event) {
+    RequestRefresh(GetOCPNCanvasWindow());
+}
+
+void ViewerDialog::OnFetchGrid(wxCommandEvent& event) {
+    if (m_overlayMode == WeatherOverlayMode::Off) {
+        m_overlayMode = WeatherOverlayMode::Wind;
+        m_overlayChoice->SetSelection(1);
+    }
+    TriggerGridFetch();
+}
+
+void ViewerDialog::TriggerGridFetch() {
+    double minLat = m_vpMinLat, maxLat = m_vpMaxLat;
+    double minLon = m_vpMinLon, maxLon = m_vpMaxLon;
+
+    if (!m_hasVpBounds) {
+        double lat = -58.0, lon = -65.0;
+        m_latInput->GetValue().ToDouble(&lat);
+        m_lonInput->GetValue().ToDouble(&lon);
+        minLat = lat - 4.0; maxLat = lat + 4.0;
+        minLon = lon - 6.0; maxLon = lon + 6.0;
+    }
+
+    bool useBestMatch = (m_modelChoice->GetSelection() == 1);
+    m_gridBtn->Disable();
+    m_statusText->SetLabel("Fetching 5x5 chart weather grid...");
+
+    std::thread([this, minLat, maxLat, minLon, maxLon, useBestMatch]() {
+        std::vector<WeatherGridPoint> grid;
+        std::string err;
+        bool ok = OpenMeteoClient::FetchGridForecasts(minLat, maxLat, minLon, maxLon,
+                                                        5, useBestMatch, grid, err, 7);
+
+        CallAfter([this, ok, grid = std::move(grid), err = std::move(err)]() mutable {
+            m_gridBtn->Enable();
+            if (!ok || grid.empty()) {
+                m_statusText->SetLabel("Grid error: " + err);
+                return;
+            }
+            m_weatherGrid = std::move(grid);
+            m_statusText->SetLabel(wxString::Format("Loaded %zu-point chart weather grid.",
+                                                    m_weatherGrid.size()));
+            RequestRefresh(GetOCPNCanvasWindow());
+        });
+    }).detach();
 }
 
 bool ViewerDialog::GetScrubMarker(double& outLat, double& outLon, double& outCourseDeg, int& outHour) const {
@@ -447,6 +538,9 @@ void ViewerDialog::UpdateOwnShip(double lat, double lon, double headingDeg) {
 
 void ViewerDialog::OnScrubberChanged(wxCommandEvent& event) {
     UpdateWeatherDisplay(m_timeScrubber->GetValue());
+    if (m_overlayMode != WeatherOverlayMode::Off && !m_weatherGrid.empty()) {
+        RequestRefresh(GetOCPNCanvasWindow());
+    }
 }
 
 void ViewerDialog::OnHeadingChanged(wxSpinEvent& event) {
